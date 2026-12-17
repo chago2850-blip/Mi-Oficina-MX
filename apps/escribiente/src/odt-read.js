@@ -507,7 +507,7 @@ export async function readOdt(bytes) {
   const box = document.createElement('div');
   box.innerHTML = sanitize(html || '<p><br></p>');
   let sources = [];
-  let protect = null;
-  try { const mt = await zip.file(META_ODT)?.async('string'); if (mt) { const mj = JSON.parse(mt); ({ sources } = applyMeta(box, mj, comments, null)); protect = mj.protect || null; if (Array.isArray(mj.ccPh)) box.querySelectorAll('.cc').forEach((c, i) => { if (mj.ccPh[i]) c.dataset.ph = mj.ccPh[i]; }); } } catch { /* */ }
-  return { html: box.innerHTML || '<p><br></p>', page, header, footer, protect, ...extraPage, defTab, chapnum, styles: Object.fromEntries(usedStyles), footnotes, endnotes, comments, sources, warnings: warn.size ? [`No se pudieron conservar del todo: ${[...warn].join(', ')}`] : [], props: { title: mg('title'), author: mg('creator') || mg('initial-creator', 'meta'), subject: mg('subject'), keywords: mg('keyword', 'meta') } };
+  let protect = null; let design = null;
+  try { const mt = await zip.file(META_ODT)?.async('string'); if (mt) { const mj = JSON.parse(mt); ({ sources } = applyMeta(box, mj, comments, null)); protect = mj.protect || null; design = mj.design || null; if (Array.isArray(mj.ccPh)) box.querySelectorAll('.cc').forEach((c, i) => { if (mj.ccPh[i]) c.dataset.ph = mj.ccPh[i]; }); } } catch { /* */ }
+  return { html: box.innerHTML || '<p><br></p>', page, header, footer, protect, design, ...extraPage, defTab, chapnum, styles: Object.fromEntries(usedStyles), footnotes, endnotes, comments, sources, warnings: warn.size ? [`No se pudieron conservar del todo: ${[...warn].join(', ')}`] : [], props: { title: mg('title'), author: mg('creator') || mg('initial-creator', 'meta'), subject: mg('subject'), keywords: mg('keyword', 'meta') } };
 }

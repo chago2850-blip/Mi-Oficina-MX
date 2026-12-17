@@ -121,7 +121,7 @@ export function dropdown(anchor, content) {
     content.forEach((it) => {
       if (it === '-') d.append(h('hr'));
       else if (it.header) d.append(h('div', { class: 'hdr' }, it.header));
-      else d.append(h('button', { class: 'mi', onclick: () => { closeDropdown(); it.run(); }, html: `${it.icon ? icon(it.icon, 18) : ''}<span>${esc(it.label)}</span>${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ''}`, style: it.style || null }));
+      else d.append(h('button', { class: 'mi', onclick: () => { closeDropdown(); it.run(); }, html: `${it.icon ? icon(it.icon, 18) : ''}${it.swatch ? `<span class="swatches">${it.swatch.map((c) => `<i style="background:${esc(c)}"></i>`).join('')}</span>` : ''}<span>${esc(it.label)}</span>${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ''}`, style: it.style || null }));
     });
   } else d.append(content);
   document.body.append(d);

@@ -214,7 +214,7 @@ export function applyProtection() {
   renderPane();
 }
 // comandos que se permiten con el documento protegido
-const SAFE = /^(find|findText|zoom\w*|wordCount|goTo|readAloud|a11y|navPane|showComments|showChanges|revPrev|revNext|export\w+|focusMode|readingMode|selectAll|undo|redo|protect|spell|thesaurus|translate|docReview)$/;
+const SAFE = /^(find|findText|zoom\w*|wordCount|goTo|readAloud|a11y|navPane|showComments|showChanges|revPrev|revNext|export\w+|focusMode|readingMode|selectAll|undo|redo|protect|spell|thesaurus|translate|docReview|view(Print|Draft|Web|Outline)|multiPage|ol(First|Plain|Close|Expand|Collapse))$/;
 const FMT = /^(bold|italic|underline|strikeThrough|superscript|subscript|foreColor|hiliteColor|fontName|fontSize|grow|shrink|removeFormat|changeCase)$/;
 export function allows(cmd) {
   const p = C.state.protect; if (!p) return true;

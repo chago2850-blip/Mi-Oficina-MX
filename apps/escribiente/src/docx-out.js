@@ -645,8 +645,19 @@ export async function htmlToDocx(editorEl, settings) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const withNotes = b.endIds.size ? await addEndnotes(bytes, [...b.endIds].map(([fid, k]) => [k, settings.endnotes[fid] || ''])) : bytes;
   const meta = collectMeta(editorEl, settings);
-  if (!meta && !b.ccs?.length && !b.perms && !settings.protect) return withNotes;
   const zip = await JSZip.loadAsync(withNotes);
+  // estilos predeterminados cambiados (Título 1…, tema o conjunto de estilos): la biblioteca deja también
+  // su definición original con el mismo identificador; se quita para que Word use la del documento
+  const sx = zip.file('word/styles.xml');
+  if (sx) {
+    const xml = await sx.async('string'); const seen = new Map(); const re = /<w:style [^>]*w:styleId="([^"]+)"[^>]*>[\s\S]*?<\/w:style>/g; let m;
+    while ((m = re.exec(xml))) { if (!seen.has(m[1])) seen.set(m[1], []); seen.get(m[1]).push([m.index, m[0].length]); }
+    const drop = [...seen.values()].filter((l) => l.length > 1).flatMap((l) => l.slice(0, -1)).sort((a, b2) => b2[0] - a[0]);
+    let x2 = xml; for (const [i, n] of drop) x2 = x2.slice(0, i) + x2.slice(i + n);
+    // Normal es el estilo predeterminado de los párrafos (sin w:default Word solo usa docDefaults)
+    if (!/w:default="1"[^>]*w:styleId="Normal"|w:styleId="Normal"[^>]*w:default="1"/.test(x2)) x2 = x2.replace('<w:style w:type="paragraph" w:styleId="Normal">', '<w:style w:type="paragraph" w:default="1" w:styleId="Normal">');
+    if (x2 !== xml) zip.file('word/styles.xml', x2);
+  }
   if (b.ccs?.length || b.perms) {
     let d = await zip.file('word/document.xml').async('string');
     const R = (re) => new RegExp(`<w:r>(?:(?!</w:r>).)*?${re}(?:(?!</w:r>).)*?</w:r>`, 'gs');

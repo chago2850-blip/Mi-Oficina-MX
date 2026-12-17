@@ -183,6 +183,7 @@ function readStyles(doc, theme) {
     styles.set(id, st); byName.set(name.toLowerCase(), st);
     if (av(s, 'default') === '1' || av(s, 'default') === 'true') { if (type === 'paragraph') defaultPara = id; if (type === 'table') defaultTable = id; }
   }
+  if (!defaultPara && styles.has('Normal')) defaultPara = 'Normal';
   return { styles, defaults, byName, defaultPara, defaultTable };
 }
 function styleChain(S, id) {
@@ -847,7 +848,7 @@ export async function readDocx(bytes) {
   const protect = meta?.protect || (dpOn ? { mode: { forms: 'forms', readOnly: 'readonly', comments: 'comments', trackedChanges: 'track' }[av(dp, 'edit')] || 'readonly' } : null);
   if (Array.isArray(meta?.ccPh)) box.querySelectorAll('.cc').forEach((c, i) => { if (meta.ccPh[i]) c.dataset.ph = meta.ccPh[i]; });
   const { sources } = applyMeta(box, meta, comments, (tex) => { try { return temml.renderToString(tex, { annotate: true }); } catch { return null; } });
-  return { html: box.innerHTML || '<p><br></p>', page, footnotes, endnotes, comments, sources, header, footer, columns, protect, ...extraPage, defTab: dts ? Math.round(dts * TWIP_PX * 100) / 100 : null, chapnum, styles: Object.fromEntries(usedStyles), warnings: warnings.size ? [`No se pudieron conservar del todo: ${[...warnings].join(', ')}`] : [] };
+  return { html: box.innerHTML || '<p><br></p>', page, footnotes, endnotes, comments, sources, header, footer, columns, protect, design: meta?.design || null, ...extraPage, defTab: dts ? Math.round(dts * TWIP_PX * 100) / 100 : null, chapnum, styles: Object.fromEntries(usedStyles), warnings: warnings.size ? [`No se pudieron conservar del todo: ${[...warnings].join(', ')}`] : [] };
 }
 
 function fmtNum(v, f) {

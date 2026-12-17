@@ -19,6 +19,8 @@ import * as IM from './imagen.js';
 import * as WD from './word.js';
 import * as SC from './seccion.js';
 import * as CC from './controles.js';
+import * as VW from './vistas.js';
+import * as DZ from './diseno.js';
 import { FONT_LIST, SYSTEM_FONTS, onSystemFonts, addFontOptions } from '../../shared/fuentes.js';
 import { rtfToHtml } from './rtf.js';
 import { odtToHtml, htmlToOdt } from './odt.js';
@@ -63,6 +65,7 @@ function buildWorkspace(ws) {
   editor.addEventListener('keyup', (e) => PG2.onKeyUp(e));
   editor.addEventListener('keydown', onEditorKey);
   editor.addEventListener('paste', onPaste);
+  editor.addEventListener('mousedown', (e) => VW.onClick(e));
   editor.addEventListener('click', (e) => {
     if (e.target.tagName === 'IMG') selectImage(e.target); else selectImage(null);
     const a = e.target.closest('a');
@@ -260,6 +263,7 @@ function setIndent(delta) {
 let plainPaste = false;
 function onEditorKey(e) {
   if (PG2.onKeyDown(e)) return;
+  if (VW.onKey(e)) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'v') { plainPaste = true; setTimeout(() => { plainPaste = false; }, 400); }
   if (mod && !e.shiftKey && !e.altKey) {
@@ -423,6 +427,7 @@ function pageDims() {
 }
 
 function paginate() {
+  if (VW.multiOpen()) return; // la vista Varias páginas oculta las páginas: no se puede medir
   const p = state.page;
   const { H, cw } = pageDims();
   // secciones (saltos de sección con su propia página): geometría de cada una
@@ -581,6 +586,7 @@ function paginate() {
   drawRuler();
   updateStatusPage();
   positionImgBox();
+  VW.afterPaginate();
   clearTimeout(paginate.navT); paginate.navT = setTimeout(() => { F.renderNav(); }, 400);
   PG.drawLineNumbers();
   if (state.hyphenate) { clearTimeout(paginate.hyT); paginate.hyT = setTimeout(() => { if (HT.hyphenateDoc()) schedulePaginate(); }, 900); }
@@ -1016,7 +1022,7 @@ function buildPrint() {
 
 // ------------------------------------------------------------------ adaptador del archivo
 function snapshotSettings() {
-  return { page: { ...state.page }, header: state.header, footer: state.footer, pageNumbers: state.pageNumbers, comments: state.comments, footnotes: state.footnotes, endnotes: state.endnotes, sources: state.sources, track: state.track, watermark: state.watermark, pageColor: state.pageColor, defTab: state.defTab || null, styles: state.styles || {}, chapnum: state.chapnum || null, headerFirst: state.headerFirst, footerFirst: state.footerFirst, headerEven: state.headerEven, footerEven: state.footerEven, hfFirst: !!state.hfFirst, hfOddEven: !!state.hfOddEven, hfStyle: state.hfStyle || null, firstPageNum: state.firstPageNum || 1, pageNumFmt: state.pageNumFmt || null, protect: state.protect || null, pageBorder: state.pageBorder || null, lineNum: state.lineNum || null, hyphenate: !!state.hyphenate };
+  return { page: { ...state.page }, header: state.header, footer: state.footer, pageNumbers: state.pageNumbers, comments: state.comments, footnotes: state.footnotes, endnotes: state.endnotes, sources: state.sources, track: state.track, watermark: state.watermark, pageColor: state.pageColor, defTab: state.defTab || null, styles: state.styles || {}, chapnum: state.chapnum || null, headerFirst: state.headerFirst, footerFirst: state.footerFirst, headerEven: state.headerEven, footerEven: state.footerEven, hfFirst: !!state.hfFirst, hfOddEven: !!state.hfOddEven, hfStyle: state.hfStyle || null, firstPageNum: state.firstPageNum || 1, pageNumFmt: state.pageNumFmt || null, protect: state.protect || null, design: state.design || null, pageBorder: state.pageBorder || null, lineNum: state.lineNum || null, hyphenate: !!state.hyphenate };
 }
 function setContent(html, settings) {
   editor.innerHTML = html || '<p><br></p>';
@@ -1025,6 +1031,7 @@ function setContent(html, settings) {
     ['header', 'footer', 'pageNumbers', 'comments', 'footnotes', 'endnotes', 'sources', 'track', 'watermark', 'pageColor', 'defTab', 'styles', 'chapnum', 'headerFirst', 'footerFirst', 'headerEven', 'footerEven', 'hfFirst', 'hfOddEven', 'hfStyle', 'firstPageNum', 'pageNumFmt', 'pageBorder', 'lineNum', 'hyphenate'].forEach((k) => { if (settings[k] !== undefined) state[k] = settings[k]; });
     editor.classList.toggle('tracking', !!state.track);
     if ('protect' in settings) state.protect = settings.protect || null;
+    if ('design' in settings) state.design = settings.design || null;
   }
   CC.renderAll();
   ES.render();
@@ -1055,28 +1062,30 @@ const adapter = {
   async newDoc(tplId) {
     const t = TEMPLATES.find((x) => x.id === tplId) || TEMPLATES[0];
     state.page = { size: 'carta', w: 816, h: 1056, mt: 2.5 * CM, mb: 2.5 * CM, ml: 3 * CM, mr: 3 * CM, landscape: false, gap: 24 };
-    state.header = ''; state.footer = ''; state.defTab = null; state.styles = {}; state.chapnum = null; Object.assign(state, { protect: null, headerFirst: '', footerFirst: '', headerEven: undefined, footerEven: undefined, hfFirst: false, hfOddEven: false, hfStyle: null, firstPageNum: 1, pageNumFmt: undefined, pageBorder: null, lineNum: null, hyphenate: false }); state.pageNumbers = tplId === 'reporte' ? 'footer-center' : 'none';
+    state.header = ''; state.footer = ''; state.defTab = null; state.styles = {}; state.chapnum = null; Object.assign(state, { protect: null, design: null, headerFirst: '', footerFirst: '', headerEven: undefined, footerEven: undefined, hfFirst: false, hfOddEven: false, hfStyle: null, firstPageNum: 1, pageNumFmt: undefined, pageBorder: null, lineNum: null, hyphenate: false }); state.pageNumbers = tplId === 'reporte' ? 'footer-center' : 'none';
     Object.assign(state, { comments: [], footnotes: {}, endnotes: {}, sources: [], track: false, watermark: null, pageColor: null, merge: null });
     editor.classList.remove('tracking');
     setContent(localizeHtml(t.html()));
+    DZ.applyDefault(); shell.markClean?.();
     editor.focus();
     const first = editor.querySelector('p,h1');
     if (first && t.blank) { const r = document.createRange(); r.setStart(first, 0); r.collapse(true); document.getSelection().removeAllRanges(); document.getSelection().addRange(r); }
   },
   async load(f) {
-    state.styles = {}; state.chapnum = null; state.protect = null; // estilos y protección del documento anterior
+    state.styles = {}; state.chapnum = null; state.protect = null; state.design = null; // estilos y protección del documento anterior
     const text = () => new TextDecoder('utf-8').decode(f.bytes);
     if (f.ext === 'docx') {
       const r = await docxToHtml(f.bytes);
       state.header = r.header || ''; state.footer = r.footer || ''; state.pageNumbers = 'none'; state.defTab = r.defTab || null; state.styles = r.styles || {}; state.chapnum = r.chapnum || null;
       Object.assign(state, { headerFirst: r.headerFirst ?? '', footerFirst: r.footerFirst ?? '', headerEven: r.headerEven, footerEven: r.footerEven, hfFirst: !!r.hfFirst, hfOddEven: !!r.hfOddEven, hfStyle: null, firstPageNum: r.firstPageNum || 1, pageNumFmt: r.pageNumFmt || undefined, pageBorder: r.pageBorder || null, lineNum: r.lineNum || null, hyphenate: /\u00AD/.test(r.html || '') });
-      Object.assign(state, { comments: r.comments || [], footnotes: r.footnotes || {}, endnotes: r.endnotes || {}, sources: r.sources || [], track: false, watermark: null, pageColor: null, merge: null, protect: r.protect || null });
+      Object.assign(state, { comments: r.comments || [], footnotes: r.footnotes || {}, endnotes: r.endnotes || {}, sources: r.sources || [], track: false, watermark: null, pageColor: null, merge: null, protect: r.protect || null, design: r.design || null });
       setContent(r.html, r.page ? { page: { ...state.page, ...r.page, size: matchSize(r.page) } } : null);
+      if (r.design) DZ.apply(r.design);
       return { warnings: r.warnings, props: await readCoreProps(f.bytes) };
     }
     if (f.ext === 'odt') {
       const r = await odtToHtml(f.bytes);
-      Object.assign(state, { styles: r.styles || {}, chapnum: r.chapnum || null, defTab: r.defTab || null, header: r.header || '', footer: r.footer || '', pageNumbers: 'none', comments: r.comments || [], footnotes: r.footnotes || {}, endnotes: r.endnotes || {}, sources: r.sources || [], track: false, watermark: null, pageColor: null, merge: null, protect: r.protect || null });
+      Object.assign(state, { styles: r.styles || {}, chapnum: r.chapnum || null, defTab: r.defTab || null, header: r.header || '', footer: r.footer || '', pageNumbers: 'none', comments: r.comments || [], footnotes: r.footnotes || {}, endnotes: r.endnotes || {}, sources: r.sources || [], track: false, watermark: null, pageColor: null, merge: null, protect: r.protect || null, design: r.design || null });
       setContent(r.html, r.page ? { page: { ...state.page, ...r.page, size: matchSize(r.page) } } : null);
       return { props: r.props };
     }
@@ -1093,8 +1102,9 @@ const adapter = {
     }
     if (f.ext === 'rtf') {
       const r = rtfToHtml(f.bytes);
-      Object.assign(state, { header: r.header || '', footer: r.footer || '', headerFirst: r.headerFirst || '', footerFirst: r.footerFirst || '', hfFirst: !!r.hfFirst, hfOddEven: false, headerEven: undefined, footerEven: undefined, hfStyle: null, firstPageNum: r.firstPageNum || 1, pageNumFmt: r.pageNumFmt || undefined, pageBorder: null, lineNum: null, hyphenate: false, pageNumbers: 'none', defTab: null, comments: [], footnotes: r.footnotes || {}, endnotes: r.endnotes || {}, sources: [], track: false, watermark: null, pageColor: null, merge: null, protect: r.protect || null });
+      Object.assign(state, { header: r.header || '', footer: r.footer || '', headerFirst: r.headerFirst || '', footerFirst: r.footerFirst || '', hfFirst: !!r.hfFirst, hfOddEven: false, headerEven: undefined, footerEven: undefined, hfStyle: null, firstPageNum: r.firstPageNum || 1, pageNumFmt: r.pageNumFmt || undefined, pageBorder: null, lineNum: null, hyphenate: false, pageNumbers: 'none', defTab: null, comments: [], footnotes: r.footnotes || {}, endnotes: r.endnotes || {}, sources: [], track: false, watermark: null, pageColor: null, merge: null, protect: r.protect || null, design: r.design || null });
       setContent(r.html, r.page?.w ? { page: { ...state.page, ...r.page, size: matchSize({ ...state.page, ...r.page }) } } : null);
+      if (r.design) DZ.apply(r.design);
       return { props: r.props };
     }
     if (f.ext === 'txt') { setContent(textToHtml(decodeText(f.bytes))); return {}; }
@@ -1220,6 +1230,23 @@ async function onCommand(cmd, arg) {
     case 'headerFooter': return headerFooter();
     case 'pageSetup': return pageSetup();
     case 'orientation': { const i = curSec(); return SC.setSectionPage(i, { landscape: !SC.sectionGeom(i).landscape }); }
+    case 'dzDefault': return DZ.saveDefault();
+    case 'viewPrint': return VW.setView('print');
+    case 'viewDraft': return VW.setView('draft');
+    case 'viewWeb': return VW.setView('web');
+    case 'viewOutline': return VW.setView('outline');
+    case 'multiPage': return VW.multiPage();
+    case 'olPromote1': return VW.promote(true);
+    case 'olPromote': return VW.promote();
+    case 'olDemote': return VW.demote();
+    case 'olBody': return VW.demote(true);
+    case 'olUp': return VW.move(-1);
+    case 'olDown': return VW.move(1);
+    case 'olExpand': return VW.expand(true);
+    case 'olCollapse': return VW.expand(false);
+    case 'olFirst': return shell.ribbon.setOn('olFirst', VW.toggleFirstLine());
+    case 'olPlain': return shell.ribbon.setOn('olPlain', !VW.togglePlain());
+    case 'olClose': return VW.setView('print');
     case 'ccInsert': return CC.insertControl(arg || 'rich');
     case 'ccRich': case 'ccText': case 'ccCheck': case 'ccCombo': case 'ccDrop': case 'ccDate': return CC.insertControl(cmd.slice(2).toLowerCase());
     case 'ccProps': return CC.propertiesDialog();
@@ -1425,6 +1452,12 @@ const TABS = [
   },
   {
     id: 'design', label: 'Diseño', groups: [
+      { label: 'Formato del documento', items: [
+        { cmd: 'dzThemes', label: 'Temas', icon: 'themes', size: 'lg', menu: () => DZ.themeGallery() },
+        { cmd: 'dzSets', label: 'Conjuntos de estilos', icon: 'styleSets', size: 'lg', menu: () => DZ.setGallery() },
+        { stack: [{ cmd: 'dzColors', label: 'Colores', icon: 'picColor', showLabel: true, menu: () => DZ.colorsMenu() }, { cmd: 'dzFonts', label: 'Fuentes', icon: 'fontLetters', showLabel: true, menu: () => DZ.fontsMenu() }, { cmd: 'dzSpacing', label: 'Espaciado entre párrafos', icon: 'lineSpacing', showLabel: true, menu: () => DZ.spacingMenu() }] },
+        { cmd: 'dzDefault', label: 'Establecer como predeterminado', icon: 'check', size: 'lg' },
+      ] },
       { label: 'Fondo de página', items: [{ cmd: 'watermark', label: 'Marca de agua', icon: 'background', size: 'lg' }, { cmd: 'pageColor', label: 'Color de página', icon: 'fill', size: 'lg', color: true, colorValue: '#FFF8E1', colorOpts: { noneLabel: 'Sin color' } }, { cmd: 'pageBorder', label: 'Bordes de página', icon: 'paraBorder', size: 'lg' }] },
       { label: 'Líneas', items: [{ cmd: 'lineNum', label: 'Números de línea', icon: 'numbers', size: 'lg' }] },
     ],
@@ -1473,9 +1506,20 @@ const TABS = [
   },
   {
     id: 'view', label: 'Vista', groups: [
-      { label: 'Vistas', items: [{ cmd: 'readingMode', label: 'Modo lectura', icon: 'doc', size: 'lg' }, { cmd: 'focusMode', label: 'Modo enfoque', icon: 'zoomIn', size: 'lg' }] },
+      { label: 'Vistas', items: [{ cmd: 'readingMode', label: 'Modo lectura', icon: 'doc', size: 'lg' }, { cmd: 'viewPrint', label: 'Diseño de impresión', icon: 'viewPrint', size: 'lg' }, { cmd: 'viewWeb', label: 'Diseño web', icon: 'viewWeb', size: 'lg' }, { stack: [{ cmd: 'viewOutline', label: 'Esquema', icon: 'viewOutline', showLabel: true }, { cmd: 'viewDraft', label: 'Borrador', icon: 'viewDraft', showLabel: true }, { cmd: 'focusMode', label: 'Modo enfoque', icon: 'zoomIn', showLabel: true }] }] },
       { label: 'Mostrar', items: [{ cmd: 'navPane', label: 'Panel de navegación', icon: 'styles', size: 'lg' }] },
-      { label: 'Zoom', items: [{ cmd: 'zoomReset', label: '100 %', icon: 'zoomIn', size: 'lg' }, { cmd: 'zoomWidth', label: 'Ancho de página', icon: 'columns', size: 'lg' }, { cmd: 'zoomPage', label: 'Página completa', icon: 'doc', size: 'lg' }] },
+      { label: 'Zoom', items: [{ cmd: 'zoomReset', label: '100 %', icon: 'zoomIn', size: 'lg' }, { cmd: 'zoomWidth', label: 'Ancho de página', icon: 'columns', size: 'lg' }, { cmd: 'zoomPage', label: 'Página completa', icon: 'doc', size: 'lg' }, { cmd: 'multiPage', label: 'Varias páginas', icon: 'multiPage', size: 'lg' }] },
+    ],
+  },
+  {
+    id: 'outline', label: 'Esquema', contextual: true, groups: [
+      { label: 'Herramientas de esquema', items: [
+        { stack: [{ cmd: 'olPromote1', label: 'Subir a Título 1', icon: 'olTop', showLabel: true }, { cmd: 'olPromote', label: 'Subir de nivel', icon: 'olLeft', showLabel: true, kbd: 'Alt+Mayús+←' }, { cmd: 'olDemote', label: 'Bajar de nivel', icon: 'olRight', showLabel: true, kbd: 'Alt+Mayús+→' }] },
+        { stack: [{ cmd: 'olBody', label: 'Bajar a texto independiente', icon: 'olBody', showLabel: true }, { cmd: 'olLevel', label: 'Nivel', icon: 'numbers', showLabel: true, menu: () => VW.levelMenu() }, { cmd: 'olShow', label: 'Mostrar nivel', icon: 'styles', showLabel: true, menu: () => VW.showLevelMenu() }] },
+        { stack: [{ cmd: 'olUp', label: 'Subir', icon: 'olUp', showLabel: true, kbd: 'Alt+Mayús+↑' }, { cmd: 'olDown', label: 'Bajar', icon: 'olDown', showLabel: true, kbd: 'Alt+Mayús+↓' }, { cmd: 'olFirst', label: 'Mostrar solo la primera línea', icon: 'check', showLabel: true }] },
+        { stack: [{ cmd: 'olExpand', label: 'Expandir', icon: 'plus', showLabel: true, kbd: 'Alt+Mayús++' }, { cmd: 'olCollapse', label: 'Contraer', icon: 'minus', showLabel: true, kbd: 'Alt+Mayús+-' }, { cmd: 'olPlain', label: 'Mostrar formato del texto', icon: 'textColor', showLabel: true }] },
+      ] },
+      { label: 'Cerrar', items: [{ cmd: 'olClose', label: 'Cerrar vista Esquema', icon: 'close', size: 'lg' }] },
     ],
   },
   {
@@ -1557,6 +1601,8 @@ HT.init({ editor, state, shell, saveSelection, restoreSelection, schedulePaginat
 PG.init({ state, editor, get pagesEl() { return pagesEl; }, shell, schedulePaginate });
 AR.init({ state, editor, shell, settings: () => snapshotSettings() });
 IN.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, currentBlock, schedulePaginate });
+DZ.init({ state, shell, ES, schedulePaginate });
+VW.init({ editor, state, pagesEl, scroller, ribbon: shell.ribbon, shell, paginate: () => paginate(), buildPrint: () => buildPrint(), goToPage: (n) => WD.goTo('page', String(n)), pageDims: () => pageDims(), restoreSelection, saveSelection, currentBlock });
 CC.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, schedulePaginate, setTrack: (on) => F.setTrack(on) });
 SC.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, currentBlock, schedulePaginate, setPage: (o) => setPage(o), PAGE_SIZES });
 WD.init({ editor, state, shell, scroller, insertHTMLAtCursor, restoreSelection, saveSelection, currentBlock, schedulePaginate, selectImage, onCommand: (c, a) => onCommand(c, a), pageDims: () => pageDims() });
@@ -1580,4 +1626,4 @@ schedulePaginate();
 shell.start();
 
 // Para pruebas automáticas
-window.__escribiente = { IM, WD, SC, CC, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };
+window.__escribiente = { IM, WD, SC, CC, VW, DZ, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };

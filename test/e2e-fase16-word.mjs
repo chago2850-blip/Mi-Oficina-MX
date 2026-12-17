@@ -383,6 +383,82 @@ try {
     await E(w, () => window.__escribiente.CC.unprotect('')); 
     log(`Controles y protección se guardan en .docx y .odt${hasSoffice ? ' y sobreviven a LibreOffice' : ''}`);
   }
+  if (part('vistas')) {
+    // ---------------------------------------------------------------- vistas: borrador, web, esquema y varias páginas
+    const LONG2 = LOREM.repeat(16);
+    await setDoc(`<h1 id="hA">Capítulo A</h1><p id="a1">${LONG2}</p><h2 id="hA1">Sección A.1</h2><p id="a11">${LONG2}</p><h1 id="hB">Capítulo B</h1><p id="b1">${LONG2}</p>`); await wait(400);
+    const pages0 = await E(w, () => window.__escribiente.state.pages);
+    assert.ok(pages0 >= 2, `páginas: ${pages0}`);
+    assert.ok(await E(w, () => !!document.querySelector('#editor > [data-push]')), 'en diseño de impresión hay empujes de página');
+    await E(w, () => window.__shell.command('viewDraft')); await wait(300);
+    assert.deepEqual(await E(w, () => ({ v: window.__escribiente.state.view, push: !!document.querySelector('#editor > [data-push]'), sheet: getComputedStyle(document.querySelector('.pages .sheet')).display })), { v: 'draft', push: false, sheet: 'none' });
+    await E(w, () => window.__shell.command('viewWeb')); await wait(300);
+    assert.ok(await E(w, () => document.getElementById('editor').offsetWidth > 700), 'diseño web: todo el ancho');
+    log('Vistas Borrador y Diseño web: texto continuo sin páginas');
+    await E(w, () => window.__shell.command('viewOutline')); await wait(300);
+    assert.ok(await E(w, () => !document.getElementById('rtab-outline').hidden), 'pestaña Esquema');
+    assert.deepEqual(await E(w, () => ['hA', 'a1', 'hA1', 'a11'].map((id) => document.getElementById(id).dataset.ol)), ['1', '0', '2', '0']);
+    const inEl = (id) => E(w, (x) => { const el = document.getElementById(x); document.getElementById('editor').focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r); window.__escribiente.saveSelection(); }, id);
+    const hidden = () => E(w, () => [...document.querySelectorAll('#editor > .ol-hide')].map((x) => x.id).join(','));
+    await inEl('hA'); await E(w, () => window.__shell.command('olCollapse')); await wait(150);
+    assert.equal(await hidden(), 'a1,hA1,a11', 'contraer A');
+    await inEl('hB'); await E(w, () => window.__shell.command('olCollapse')); await wait(150);
+    await E(w, () => window.__shell.command('olUp')); await wait(150);
+    assert.equal(await E(w, () => [...document.querySelectorAll('#editor > *')].map((x) => x.id).join(',')), 'hB,b1,hA,a1,hA1,a11', 'mover B arriba con su contenido');
+    await inEl('hA'); await E(w, () => window.__shell.command('olExpand')); await wait(150);
+    await inEl('hB'); await E(w, () => window.__shell.command('olExpand')); await wait(150);
+    assert.equal(await hidden(), '');
+    // subir y bajar de nivel (con la ribbon y con el teclado)
+    await inEl('hA1'); await E(w, () => window.__shell.command('olPromote')); await wait(100);
+    assert.equal(await E(w, () => document.getElementById('hA1').tagName), 'H1');
+    await w.keyboard.press('Alt+Shift+ArrowRight'); await wait(100);
+    assert.equal(await E(w, () => document.getElementById('hA1').tagName), 'H2');
+    await E(w, () => window.__shell.command('olBody')); await wait(100);
+    assert.equal(await E(w, () => document.getElementById('hA1').tagName), 'P');
+    await E(w, () => window.__shell.command('olPromote')); await wait(100);
+    assert.equal(await E(w, () => document.getElementById('hA1').tagName), 'H1', 'texto → título del nivel anterior');
+    await E(w, () => window.__escribiente.VW.setShowLevel(1)); await wait(100);
+    assert.equal(await hidden(), 'b1,a1,a11', 'mostrar nivel 1');
+    await E(w, () => window.__escribiente.VW.setShowLevel(9));
+    log('Vista Esquema: niveles, contraer y expandir, mover con el contenido, subir y bajar de nivel, mostrar nivel');
+    await E(w, () => window.__shell.command('olClose')); await wait(300);
+    assert.deepEqual(await E(w, () => ({ v: window.__escribiente.state.view || 'print', ol: !!document.querySelector('#editor > [data-ol]'), tab: document.getElementById('rtab-outline').hidden })), { v: 'print', ol: false, tab: true });
+    // varias páginas
+    const n = await E(w, () => window.__shell.command('multiPage')); await wait(300);
+    const cnt = await E(w, () => document.querySelectorAll('.mp-page').length);
+    assert.equal(cnt, await E(w, () => window.__escribiente.state.pages)); assert.ok(cnt >= 2 && (n == null || n === cnt));
+    await E(w, () => document.querySelectorAll('.mp-page')[1].click()); await wait(300);
+    assert.ok(await E(w, () => !document.querySelector('.mp-wrap') && document.querySelector('.scroller').scrollTop > 200), 'clic en una página vuelve a editar en esa página');
+    log('Varias páginas: vista previa de todas las páginas; clic para editar una');
+  }
+  if (part('diseno')) {
+    // ---------------------------------------------------------------- temas, conjuntos de estilos, colores, fuentes y espaciado
+    await setDoc('<p class="title" id="ti">Informe</p><h1 id="d1">Introducción</h1><p id="dp">Texto normal del documento con varias palabras.</p><h2 id="d2">Detalle</h2><blockquote id="dq">Una cita.</blockquote>'); await wait(200);
+    await E(w, () => { const D = window.__escribiente.DZ; D.setTheme('elegante'); D.setSet('lineas'); D.setSpacing('doble'); }); await wait(300);
+    const look = () => E(w, () => { const SEL = { d1: '#editor h1', dp: '#editor h1 + p', ti: '#editor > :first-child' }; const g = (id) => getComputedStyle(document.querySelector(SEL[id])); return { h1font: g('d1').fontFamily.split(',')[0].replace(/["']/g, ''), h1color: g('d1').color, h1border: g('d1').borderBottomStyle, pfont: g('dp').fontFamily.split(',')[0].replace(/["']/g, ''), plh: Math.round(parseFloat(g('dp').lineHeight) / parseFloat(g('dp').fontSize) * 10) / 10, title: g('ti').color }; });
+    const exp = await look();
+    assert.deepEqual(exp, { h1font: 'EB Garamond', h1color: 'rgb(142, 36, 96)', h1border: 'solid', pfont: 'EB Garamond', plh: 2, title: 'rgb(106, 27, 77)' });
+    // la galería muestra los temas y marca el actual
+    await E(w, () => document.body.append(window.__escribiente.DZ.themeGallery()));
+    assert.equal(await E(w, () => document.querySelectorAll('.dz-gal .dz-card').length), 8);
+    assert.equal(await E(w, () => document.querySelector('.dz-gal .dz-card.on')?.title), EN ? 'Elegant' : 'Elegante');
+    await E(w, () => document.querySelector('.dz-gal').remove());
+    await E(w, () => window.__escribiente.DZ.reset()); await wait(200);
+    assert.notEqual(await E(w, () => getComputedStyle(document.querySelector('#editor h1')).fontFamily.split(',')[0].replace(/["']/g, '')), 'EB Garamond', 'restablecer');
+    await E(w, () => { const D = window.__escribiente.DZ; D.setTheme('elegante'); D.setSet('lineas'); D.setSpacing('doble'); }); await wait(300);
+    assert.deepEqual(await look(), exp);
+    log('Diseño: temas (colores + fuentes), conjuntos de estilos y espaciado entre párrafos cambian los estilos del documento');
+    for (const [ext, lab] of [['docx', 'Word'], ['odt', 'ODT']]) {
+      await w.evaluate(async ([e, l]) => window.__shell.saveAsFormat(e, l), [ext, lab]); await wait(900);
+      const file = path.join(out, `${UNTITLED}.${ext}`);
+      const z = await JSZip.loadAsync(fs.readFileSync(file));
+      if (ext === 'docx') { const st = await z.file('word/styles.xml').async('string'); const h1 = /<w:style [^>]*w:styleId="Heading1"[\s\S]*?<\/w:style>/.exec(st)?.[0] || ''; assert.match(h1, /EB Garamond/); assert.match(h1, /8E2460/i); assert.match(h1, /<w:pBdr>/); }
+      await reopen(w, file); await wait(900);
+      assert.deepEqual(await look(), exp, ext);
+      assert.equal(await E(w, () => window.__escribiente.state.design?.set), 'lineas');
+    }
+    log('Diseño: se guarda en .docx y .odt como estilos del documento');
+  }
   // @@MAS@@
   await closeApp('escribiente'); await wait(600);
   assert.deepEqual(pageErrors, [], `errores en las ventanas:\n${pageErrors.join('\n')}`);
