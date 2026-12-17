@@ -1,5 +1,6 @@
 // Convierte el documento de Escribiente (HTML del editor) a .docx (Office Open XML). GPL-3.0
 import { sections } from './seccion.js';
+import { fxOf, w14Xml } from './efectos.js';
 import {
   Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, ExternalHyperlink, ImageRun,
   Table, TableRow, TableCell, WidthType, ShadingType, PageBreak, Header, Footer, PageNumber,
@@ -73,6 +74,9 @@ function fmtFromStyle(st, f, el) {
   if (st.textShadow && st.textShadow !== 'none') { if (/#fff/i.test(st.textShadow)) f[/^-1px/.test(st.textShadow) ? 'emboss' : 'imprint'] = true; else f.shadow = true; }
   if (st.webkitTextStroke && parseFloat(st.webkitTextStrokeWidth || st.webkitTextStroke) > 0) { f.outline = true; const m = /(#[0-9a-f]{3,8}|rgba?\([^)]*\))\s*$/i.exec(st.webkitTextStroke); if (m) f.color = hex(m[1]); }
   if (el?.classList?.contains('hidden-text')) f.vanish = true;
+  // efectos de texto (iluminado, sombra, reflejo, contorno, degradado): w14 de Word 2010
+  const fx = fxOf(st);
+  if (fx) { f.fx = fx; delete f.shadow; if (fx.outline) { f.outline = false; if (st.color && st.color !== 'transparent') f.color = hex(st.color); else delete f.color; } }
   return f;
 }
 const firstFont = (f) => (f ? f.split(',')[0].trim().replace(/^["']|["']$/g, '') : null);
@@ -112,9 +116,11 @@ class Builder {
         if (fmt.rev) {
           const o = { text, id: this.revId++, author: fmt.rev.author || 'Escribiente', date: fmt.rev.date || new Date().toISOString(), ...this.runProps(fmt) };
           out.push(fmt.rev.kind === 'del' ? new DeletedTextRun(o) : new InsertedTextRun(o));
-        } else if (text.includes('\t')) {
-          text.split('\t').forEach((part, i) => { if (i) out.push(new TextRun({ children: [new Tab()], ...this.runProps(fmt) })); if (part) out.push(new TextRun({ text: part, ...this.runProps(fmt) })); });
-        } else out.push(new TextRun({ text, ...this.runProps(fmt) }));
+        } else {
+          const fxm = fmt.fx ? `\uE050${(this.fxs ||= []).push(fmt.fx) - 1}\uE051` : '';
+          if (text.includes('\t')) text.split('\t').forEach((part, i) => { if (i) out.push(new TextRun({ children: [new Tab()], ...this.runProps(fmt) })); if (part) out.push(new TextRun({ text: fxm + part, ...this.runProps(fmt) })); });
+          else out.push(new TextRun({ text: fxm + text, ...this.runProps(fmt) }));
+        }
         continue;
       }
       if (n.nodeType !== 1) continue;
@@ -658,8 +664,9 @@ export async function htmlToDocx(editorEl, settings) {
     if (!/w:default="1"[^>]*w:styleId="Normal"|w:styleId="Normal"[^>]*w:default="1"/.test(x2)) x2 = x2.replace('<w:style w:type="paragraph" w:styleId="Normal">', '<w:style w:type="paragraph" w:default="1" w:styleId="Normal">');
     if (x2 !== xml) zip.file('word/styles.xml', x2);
   }
-  if (b.ccs?.length || b.perms) {
+  if (b.ccs?.length || b.perms || b.fxs?.length) {
     let d = await zip.file('word/document.xml').async('string');
+    if (b.fxs?.length) d = d.replace(/<w:r>(?:<w:rPr>((?:(?!<\/w:rPr>).)*)<\/w:rPr>)?<w:t([^>]*)>\uE050(\d+)\uE051/gs, (_, rp, ta, k) => `<w:r><w:rPr>${rp || ''}${w14Xml(b.fxs[+k])}</w:rPr><w:t${ta}>`);
     const R = (re) => new RegExp(`<w:r>(?:(?!</w:r>).)*?${re}(?:(?!</w:r>).)*?</w:r>`, 'gs');
     d = d.replace(R('\uE030(\\d+)\uE031'), (_, k) => `<w:sdt>${sdtPr(b.ccs[+k])}<w:sdtContent>`).replace(R('\uE032'), '</w:sdtContent></w:sdt>');
     d = d.replace(R('\uE033(\\d+)\uE034'), (_, k) => `<w:permStart w:id="${k}" w:edGrp="everyone"/>`).replace(R('\uE035(\\d+)\uE036'), (_, k) => `<w:permEnd w:id="${k}"/>`);

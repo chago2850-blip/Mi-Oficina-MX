@@ -9,6 +9,7 @@ import { META_DOCX, applyMeta } from './meta.js';
 import { readComments, wrapMarks, sanitize, MK0, MK1, b64 } from './docx-in.js';
 import { fromDrawingXml, attrsFor } from './imagen.js';
 import { dateFmtFromLo } from './controles.js';
+import { cssFromW14 } from './efectos.js';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -262,7 +263,8 @@ function runWrap(r, base, html) {
   if (r.smallCaps && !base.smallCaps) css.push('font-variant:small-caps');
   if (r.spacing && r.spacing !== base.spacing) css.push(`letter-spacing:${pt(r.spacing * TW_PT)}`);
   if (r.position) css.push(`vertical-align:${pt(r.position)}`);
-  if (r.shadow) css.push('text-shadow:1px 1px 1px rgba(0,0,0,.45)');
+  if (r.w14) css.push(r.w14);
+  else if (r.shadow) css.push('text-shadow:1px 1px 1px rgba(0,0,0,.45)');
   if (r.outline) css.push('-webkit-text-stroke:.6px currentColor;color:transparent');
   if (r.emboss || r.imprint) css.push(`text-shadow:${r.emboss ? '-1px -1px 0 #fff, 1px 1px 0 #999' : '1px 1px 0 #fff, -1px -1px 0 #999'}`);
   if (r.bdr) css.push(`border:${r.bdr.css};padding:0 1pt`);
@@ -479,6 +481,7 @@ export async function readDocx(bytes) {
     const flush = () => { if (txt) { emitText(txt); txt = ''; } };
     const emitText = (t) => {
       if (ctx.field.length && ctx.field[ctx.field.length - 1].phase === 'instr') return;
+      const w14 = cssFromW14(kid(rEl, 'rPr')); if (w14) r.w14 = w14;
       const hh = runWrap(r, wbase, esc(t).replace(/\n/g, '<br>'));
       out.html += cid ? `<span data-cstyle="${esc(cid)}">${hh}</span>` : hh;
     };

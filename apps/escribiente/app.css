@@ -397,3 +397,10 @@ body.multi-page .pages, body.multi-page .ruler, body.multi-page .vruler { displa
 .dz-sw i { flex: 1; height: 10px; border-radius: 1px; }
 .dropdown .mi .swatches { display: inline-flex; gap: 2px; margin-right: 6px; }
 .dropdown .mi .swatches i { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
+
+/* ---------- efectos de texto ---------- */
+.fx-panel { padding: 6px; max-width: 380px; }
+.fx-row { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 4px 6px; }
+.fx-s { width: 40px; height: 40px; display: grid; place-items: center; background: #fff; border: 1px solid var(--line, #ddd); border-radius: 5px; cursor: pointer; font: 600 24px/1 Calibri, Carlito, sans-serif; overflow: visible; }
+.fx-s:hover, .fx-s:focus-visible { border-color: #675CDC; }
+.fx-s span { line-height: 1; }

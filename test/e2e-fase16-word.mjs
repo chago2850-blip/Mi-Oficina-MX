@@ -459,6 +459,36 @@ try {
     }
     log('Diseño: se guarda en .docx y .odt como estilos del documento');
   }
+  if (part('efectos')) {
+    // ---------------------------------------------------------------- efectos de texto
+    await setDoc('<p id="x1">Texto con efectos especiales aquí.</p><p id="x2">Otro párrafo.</p>'); await wait(200);
+    const selWord = (id, a, b) => E(w, ([i, s0, s1]) => { const t0 = document.getElementById(i).firstChild; document.getElementById('editor').focus(); const r = document.createRange(); r.setStart(t0, s0); r.setEnd(t0, s1); getSelection().removeAllRanges(); getSelection().addRange(r); window.__escribiente.saveSelection(); }, [id, a, b]);
+    await selWord('x1', 0, 5);
+    await E(w, () => window.__escribiente.FXT.apply({ glow: { r: 6, color: 'rgba(103,92,220,0.6)' } })); await wait(80);
+    await E(w, () => { const sp = [...document.querySelectorAll('#x1 span')].find((x) => x.textContent.replace(/\u200B/g, '') === 'Texto'); const r = document.createRange(); r.selectNodeContents(sp); getSelection().removeAllRanges(); getSelection().addRange(r); window.__escribiente.saveSelection(); });
+    await E(w, () => window.__escribiente.FXT.apply({ shadow: { dx: 2, dy: 2, blur: 3, color: 'rgba(0,0,0,0.45)' }, outline: { w: 0.75, color: '#2F2496' } })); await wait(80);
+    const fx1 = () => E(w, () => { const sp = [...document.querySelectorAll('#editor span')].find((x) => x.textContent.startsWith('Texto') && x.style.textShadow); return sp ? window.__escribiente.FXT.fxOf(sp.style) : null; });
+    const f1 = await fx1();
+    assert.ok(f1?.glow && f1?.shadow && f1?.outline, JSON.stringify(f1));
+    assert.equal(f1.shadow.dx, 2); assert.equal(f1.glow.r, 6);
+    // panel de la ribbon
+    await E(w, () => document.body.append(window.__escribiente.FXT.panel()));
+    assert.ok(await E(w, () => document.querySelectorAll('.fx-panel .fx-s').length) >= 30);
+    await E(w, () => document.querySelector('.fx-panel').remove());
+    await selWord('x2', 0, 4); await E(w, () => window.__escribiente.FXT.applyPreset(4)); await wait(80);
+    assert.ok(await E(w, () => { const sp = [...document.querySelectorAll('#x2 span')].find((x) => x.style.backgroundImage); return !!sp && /gradient/.test(sp.style.backgroundImage); }), 'degradado');
+    log('Efectos de texto: iluminado, sombra y contorno combinados; estilos prediseñados con relleno degradado');
+    await w.evaluate(async () => window.__shell.saveAsFormat('docx', 'Word')); await wait(900);
+    const file = path.join(out, `${UNTITLED}.docx`);
+    const d = await (await JSZip.loadAsync(fs.readFileSync(file))).file('word/document.xml').async('string');
+    for (const re of [/<w14:glow w14:rad="57150"><w14:srgbClr w14:val="675CDC"><w14:alpha w14:val="40000"\/>/, /<w14:shadow [^>]*w14:dir="2700000"/, /<w14:textOutline w14:w="9525"/, /<w14:textFill><w14:gradFill>/]) assert.match(d, re);
+    assert.ok(!/\uE050/.test(d), 'sin marcas');
+    await reopen(w, file); await wait(900);
+    const f2 = await fx1();
+    assert.deepEqual({ g: f2?.glow?.r, s: [f2?.shadow?.dx, f2?.shadow?.dy, f2?.shadow?.blur], o: f2?.outline?.w }, { g: 6, s: [2, 2, 3], o: 0.75 }, JSON.stringify(f2));
+    assert.ok(await E(w, () => [...document.querySelectorAll('#editor span')].some((x) => /gradient/.test(x.style.backgroundImage))), 'degradado al reabrir');
+    log('Efectos de texto: se guardan en .docx como efectos de Word 2010 y se leen igual');
+  }
   // @@MAS@@
   await closeApp('escribiente'); await wait(600);
   assert.deepEqual(pageErrors, [], `errores en las ventanas:\n${pageErrors.join('\n')}`);

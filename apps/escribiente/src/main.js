@@ -21,6 +21,7 @@ import * as SC from './seccion.js';
 import * as CC from './controles.js';
 import * as VW from './vistas.js';
 import * as DZ from './diseno.js';
+import * as FXT from './efectos.js';
 import { FONT_LIST, SYSTEM_FONTS, onSystemFonts, addFontOptions } from '../../shared/fuentes.js';
 import { rtfToHtml } from './rtf.js';
 import { odtToHtml, htmlToOdt } from './odt.js';
@@ -1409,6 +1410,7 @@ const TABS = [
             { cmd: 'hiliteColor', label: 'Color de resaltado', icon: 'highlight', color: true, colorValue: '#FFF59D', colorOpts: { noneLabel: 'Sin resaltado' } },
             { cmd: 'foreColor', label: 'Color de fuente', icon: 'textColor', color: true, colorValue: '#C62828', colorOpts: { allowNone: false } },
             { cmd: 'changeCase', label: 'Cambiar mayúsculas y minúsculas', icon: 'changeCase', menu: () => FX.caseMenu() },
+            { cmd: 'textFx', label: 'Efectos de texto y tipografía', icon: 'textFx', menu: () => FXT.panel() },
             { cmd: 'removeFormat', label: 'Borrar formato', icon: 'clear' },
             { cmd: 'fontDialog', label: 'Fuente… (Ctrl+D)', icon: 'dialogLauncher' },
           ] },
@@ -1602,6 +1604,7 @@ PG.init({ state, editor, get pagesEl() { return pagesEl; }, shell, schedulePagin
 AR.init({ state, editor, shell, settings: () => snapshotSettings() });
 IN.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, currentBlock, schedulePaginate });
 DZ.init({ state, shell, ES, schedulePaginate });
+FXT.init({ editor, shell, applySpanStyles, restoreSelection, saveSelection });
 VW.init({ editor, state, pagesEl, scroller, ribbon: shell.ribbon, shell, paginate: () => paginate(), buildPrint: () => buildPrint(), goToPage: (n) => WD.goTo('page', String(n)), pageDims: () => pageDims(), restoreSelection, saveSelection, currentBlock });
 CC.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, schedulePaginate, setTrack: (on) => F.setTrack(on) });
 SC.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, currentBlock, schedulePaginate, setPage: (o) => setPage(o), PAGE_SIZES });
@@ -1626,4 +1629,4 @@ schedulePaginate();
 shell.start();
 
 // Para pruebas automáticas
-window.__escribiente = { IM, WD, SC, CC, VW, DZ, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };
+window.__escribiente = { IM, WD, SC, CC, VW, DZ, FXT, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };
