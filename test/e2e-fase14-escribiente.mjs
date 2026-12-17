@@ -180,6 +180,21 @@ try {
   // espera a que el corrector cargue el diccionario
   let ready = false;
   for (let i = 0; i < 40 && !ready; i++) { ready = await E(w, () => window.oficina.spell.misspelled('halgunas') && !window.oficina.spell.misspelled('palabras')); if (!ready) await wait(250); }
+  // el diccionario de español va incluido: funciona en todos los sistemas y sin Internet
+  assert.ok(ready, 'el corrector propio está listo');
+  // sugerencias en español: la tilde que falta va primero, y se respetan las mayúsculas
+  assert.deepEqual(await E(w, () => ['proxima', 'Decima', 'Region', 'segun', 'ESPANOL'].map((x) => window.oficina.spell.suggest(x)[0])), ['próxima', 'Décima', 'Región', 'según', 'ESPAÑOL']);
+  assert.deepEqual(await E(w, () => window.oficina.spell.check(['adscripción', 'Castañeda', 'MÉXICO', 'proxima', 'Acapulco'])), [false, false, false, true, false]);
+  // menú contextual de una palabra subrayada: aunque el corrector del sistema (macOS, Windows) no dé sugerencias
+  const menu = await app.evaluate(({ BrowserWindow, Menu }) => {
+    const orig = Menu.prototype.popup; let labels = null; Menu.prototype.popup = function () { labels = this.items.map((i) => i.label); };
+    const bw = BrowserWindow.getAllWindows().find((b) => b.webContents.getURL().includes('/escribiente/'));
+    bw.webContents.emit('context-menu', {}, { misspelledWord: 'segun', dictionarySuggestions: [], isEditable: true, selectionText: '', editFlags: {} });
+    Menu.prototype.popup = orig; return labels;
+  });
+  assert.equal(menu?.[0], 'según', JSON.stringify(menu));
+  assert.ok(!menu.includes('Sin sugerencias'));
+  log('Corrector propio de español: sugerencias con tilde primero, también en el menú contextual');
   if (ready) {
     await E(w, () => { const r = document.createRange(); r.setStart(document.getElementById('s1'), 0); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); });
     await w.keyboard.press('F7'); await wait(500);

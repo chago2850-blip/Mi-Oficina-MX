@@ -32,3 +32,7 @@ D = {
 'Categoría 1': 'Category 1', 'Categoría 2': 'Category 2', 'Categoría 3': 'Category 3', 'Categoría 4': 'Category 4', 'Categoría': 'Category',
 'Serie 1': 'Series 1', 'Serie 2': 'Series 2', 'Serie 3': 'Series 3', 'Serie': 'Series',
 }
+D.update({
+'Quitar espacio después del párrafo': 'Remove Space After Paragraph', 'Agregar espacio después del párrafo': 'Add Space After Paragraph',
+'Sin espacio entre párrafos en todo el documento': 'No paragraph spacing in the whole document',
+})

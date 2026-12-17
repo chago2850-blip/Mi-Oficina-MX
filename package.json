@@ -1,7 +1,7 @@
 {
   "name": "mi-oficina-mx",
   "productName": "Mi Oficina MX",
-  "version": "0.20.0",
+  "version": "0.20.1",
   "description": "Suite ofimática libre y multiplataforma: Escribiente, Calcula Datos, Impresiona y PapelPDF.",
   "main": "main.js",
   "author": {
@@ -25,7 +25,9 @@
   },
   "dependencies": {
     "@neslinesli93/qpdf-wasm": "0.3.1",
+    "dictionary-es-mx": "2.0.0",
     "docx": "9.5.1",
+    "nspell": "2.1.5",
     "officecrypto-tool": "0.0.19",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "4.10.38",

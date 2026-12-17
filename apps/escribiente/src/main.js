@@ -1394,7 +1394,18 @@ function styleGallery() {
   fillGallery();
   return galleryEl;
 }
-const lineMenu = () => ['1.0', '1.15', '1.5', '2.0', '2.5', '3.0'].map((v) => ({ label: v, run: () => setLineHeight(v) }));
+// Interlineado y, como en Word, quitar o agregar el espacio que deja Normal después de cada párrafo (Intro)
+const lineMenu = () => {
+  const bs = selectedBlocks(); const has = bs.some((b) => parseFloat(getComputedStyle(b).marginBottom) > 0.5);
+  return ['1.0', '1.15', '1.5', '2.0', '2.5', '3.0'].map((v) => ({ label: v, run: () => setLineHeight(v) })).concat(['-',
+    { label: has ? 'Quitar espacio después del párrafo' : 'Agregar espacio después del párrafo', run: () => setSpaceAfter(!has) },
+    { label: 'Sin espacio entre párrafos en todo el documento', run: () => DZ.setSpacing('none') },
+  ]);
+};
+function setSpaceAfter(on) {
+  selectedBlocks().forEach((b) => { b.style.marginBottom = on ? '8pt' : '0pt'; });
+  shell.markDirty(); schedulePaginate();
+}
 const secPage = (o) => SC.setSectionPage(curSec(), o);
 const marginMenu = () => MARGIN_PRESETS.map(([l, m]) => ({ label: l, run: () => secPage({ mt: m.mt * CM, mb: m.mb * CM, ml: m.ml * CM, mr: m.mr * CM }) })).concat(['-', { label: 'Márgenes personalizados…', run: pageSetup }]);
 const sizeMenu = () => Object.entries(PAGE_SIZES).map(([k, s]) => ({ label: s.name, run: () => secPage({ size: k }) }));

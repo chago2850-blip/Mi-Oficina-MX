@@ -10,6 +10,8 @@ Mi Oficina MX se distribuye bajo la **GPL-3.0-or-later**. Incluye estas bibliote
 | [Apache ECharts](https://echarts.apache.org/) | Gráficos | Apache-2.0 |
 | [docx](https://github.com/dolanmiu/docx) | Escribir .docx | MIT |
 | [mammoth](https://github.com/mwilliamson/mammoth.js) | Leer .docx | BSD-2-Clause |
+| [nspell](https://github.com/wooorm/nspell) | Corrector ortográfico (Hunspell en JavaScript) | MIT |
+| [dictionary-es-mx](https://github.com/wooorm/dictionaries) (diccionario de español de México de LibreOffice, proyecto RLA-ES) | Ortografía y sugerencias en español | GPL-3.0 / LGPL-3.0 / MPL-1.1 |
 | [JSZip](https://stuk.github.io/jszip/) | Archivos .zip de Office | MIT o GPL-3.0 |
 | [PptxGenJS](https://github.com/gitbrent/PptxGenJS) | Escribir .pptx | MIT |
 | [pptxtojson](https://github.com/pipipi-pikachu/pptxtojson) | Leer .pptx | MIT |

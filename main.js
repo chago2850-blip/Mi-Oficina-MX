@@ -20,6 +20,7 @@ if (TEST_DIR) process.env.PAPELPDF_TEST_DIR = TEST_DIR;
 
 const papel = require('./main/papelpdf');
 const i18n = require('./main/i18n');
+const ORT = require('./main/ortografia');
 i18n.patchElectron({ Menu, dialog });
 
 // ---------------------------------------------------------------- apps
@@ -284,9 +285,12 @@ function createOfficeWindow(id, filePath) {
 function editContextMenu(win, p) {
   const items = [];
   if (p.misspelledWord) {
-    p.dictionarySuggestions.slice(0, 6).forEach((s) => items.push({ label: s, click: () => win.webContents.replaceMisspelling(s) }));
-    if (!p.dictionarySuggestions.length) items.push({ label: 'Sin sugerencias', enabled: false });
-    items.push({ label: 'Agregar al diccionario', click: () => win.webContents.session.addWordToSpellCheckerDictionary(p.misspelledWord) });
+    // sugerencias del diccionario propio de español (el corrector de macOS y Windows no da en español)
+    let own = []; try { own = ORT.suggest(p.misspelledWord); } catch (e) { console.warn('[ortografía]', e.message); }
+    const sugs = [...new Set([...own, ...(p.dictionarySuggestions || [])])].slice(0, 6);
+    sugs.forEach((s) => items.push({ label: s, click: () => win.webContents.replaceMisspelling(s) }));
+    if (!sugs.length) items.push({ label: i18n.t('Sin sugerencias'), enabled: false });
+    items.push({ label: i18n.t('Agregar al diccionario'), click: () => { win.webContents.session.addWordToSpellCheckerDictionary(p.misspelledWord); ORT.addWord(p.misspelledWord); } });
     items.push({ type: 'separator' });
   }
   if (p.isEditable || p.selectionText) {
@@ -613,7 +617,11 @@ ipcMain.handle('of:export-pdf', async (e, { suggestedName, open = false, ...opts
 // páginas en PDF para la vista previa de impresión
 ipcMain.handle('of:pdf-bytes', async (e, opts = {}) => new Uint8Array(await makePdf(e.sender, opts)));
 ipcMain.handle('of:translate', async (e, o = {}) => { try { return { ok: true, ...(await require('./main/traducir').translate(o)) }; } catch (err) { return { ok: false, error: String(err?.message || err), offline: /ENOTFOUND|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ENETUNREACH|ECONNREFUSED|fetch failed|ERR_NETWORK|aborted/i.test(String(err?.message || err)) }; } });
-ipcMain.handle('of:add-word', (e, w) => { try { return e.sender.session.addWordToSpellCheckerDictionary(String(w || '')); } catch { return false; } });
+ipcMain.handle('of:add-word', (e, w) => { ORT.addWord(w); try { return e.sender.session.addWordToSpellCheckerDictionary(String(w || '')); } catch { return false; } });
+// revisión ortográfica (F7): síncrona para recorrer el documento palabra por palabra
+ipcMain.on('of:spell', (e, op, arg) => {
+  try { e.returnValue = op === 'suggest' ? ORT.suggest(arg) : op === 'check' ? ORT.check(arg) : !ORT.correct(arg); } catch (err) { console.warn('[ortografía]', err.message); e.returnValue = op === 'suggest' || op === 'check' ? [] : false; }
+});
 ipcMain.handle('of:system-fonts', async () => { try { return await require('./main/fuentes-sistema').systemFonts(dataDir()); } catch { return []; } });
 ipcMain.handle('of:printers', async (e) => {
   try { return (await e.sender.getPrintersAsync()).map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: !!p.isDefault })); } catch { return []; }
@@ -786,6 +794,7 @@ function installDictionaries() {
 }
 app.whenReady().then(() => {
   installDictionaries();
+  ORT.init(dataDir());
   loadPrefs();
   applyLang();
   // Permisos: solo cámara y micrófono (Impresiona), pantalla completa y portapapeles, y solo para la suite
