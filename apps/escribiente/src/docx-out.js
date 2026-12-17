@@ -1,4 +1,5 @@
 // Convierte el documento de Escribiente (HTML del editor) a .docx (Office Open XML). GPL-3.0
+import { sections } from './seccion.js';
 import {
   Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, ExternalHyperlink, ImageRun,
   Table, TableRow, TableCell, WidthType, ShadingType, PageBreak, Header, Footer, PageNumber,
@@ -122,6 +123,21 @@ class Builder {
       if (tag === 'BR') { out.push(new TextRun({ break: 1, ...this.runProps(fmt) })); continue; }
       if (tag === 'IMG') { const r = await this.image(n); if (r) out.push(r); continue; }
       if (['UL', 'OL', 'TABLE'].includes(tag)) continue; // se manejan como bloques
+      // control de contenido → w:sdt (se arma después sobre el XML, entre las marcas)
+      if (n.classList?.contains('cc') && n.dataset.cc) {
+        const k = (this.ccs ||= []).push(n) - 1;
+        out.push(new TextRun({ text: `\uE030${k}\uE031` }));
+        if (n.dataset.cc === 'check') out.push(new TextRun({ ...this.runProps(fmt), text: n.dataset.checked === '1' ? '☒' : '☐', font: 'MS Gothic' }));
+        else await this.runs(n, fmt, out);
+        out.push(new TextRun({ text: '\uE032' }));
+        continue;
+      }
+      // excepción de «Restringir edición» → w:permStart / w:permEnd
+      if (n.classList?.contains('perm')) {
+        const k = (this.perms = (this.perms || 0) + 1);
+        out.push(new TextRun({ text: `\uE033${k}\uE034` })); await this.runs(n, fmt, out); out.push(new TextRun({ text: `\uE035${k}\uE036` }));
+        continue;
+      }
       if (n.classList?.contains('eq')) { const m = n.querySelector('math'); if (m) out.push(new OMath({ children: mathKids(m) })); else out.push(new TextRun({ text: n.dataset.tex || '' })); continue; }
       if (tag === 'SUP' && n.classList.contains('en')) {
         const fid = n.dataset.fid;
@@ -491,18 +507,29 @@ export async function htmlToDocx(editorEl, settings) {
   const pg = settings.page;
   const contentW = pg.w - pg.ml - pg.mr;
   b.contentW = contentW;
-  // Cada bloque en columnas (div.cols) se vuelve una sección continua con su número de columnas.
-  const groups = [{ cols: 1, children: [] }];
+  // Secciones: cada salto de sección (div.sb) empieza una sección de Word con su propia página,
+  // numeración y encabezado/pie; dentro de ella, cada bloque en columnas (div.cols) es una sección continua.
+  const secs = sections(editorEl, pg, settings);
+  const cw = (g) => g.w - g.ml - g.mr;
+  let sec = 0;
+  const groups = [{ cols: 1, sec: 0, first: true, children: [] }];
   for (const el of editorEl.children) {
     if (el.nodeType !== 1) continue;
+    if (el.classList.contains('sb')) { sec++; groups.push({ cols: 1, sec, first: true, children: [] }); continue; }
+    const W = cw(secs[sec].g);
     if (el.classList.contains('cols')) {
       const n = Number(el.dataset.n) || 2;
       const kids = [];
-      for (const c of el.children) kids.push(...(await b.block(c, contentW / n)));
-      groups.push({ cols: n, children: kids.length ? kids : [new Paragraph({})] }, { cols: 1, children: [] });
-    } else groups[groups.length - 1].children.push(...(await b.block(el, contentW)));
+      for (const c of el.children) kids.push(...(await b.block(c, W / n)));
+      const last = groups[groups.length - 1];
+      if (last.first && !last.children.length) Object.assign(last, { cols: n, children: kids.length ? kids : [new Paragraph({})] });
+      else groups.push({ cols: n, sec, children: kids.length ? kids : [new Paragraph({})] });
+      groups.push({ cols: 1, sec, children: [] });
+    } else { b.contentW = W; groups[groups.length - 1].children.push(...(await b.block(el, W))); }
   }
-  const sectionsData = groups.filter((g, i) => g.children.length || i === 0);
+  b.contentW = contentW;
+  const sectionsData = groups.filter((g, i) => g.children.length || i === 0 || g.first);
+  for (const g of sectionsData) if (g.first && !g.children.length && g !== sectionsData[0]) g.children.push(new Paragraph({}));
   if (!sectionsData[0].children.length) sectionsData[0].children.push(new Paragraph({}));
 
   // texto del encabezado/pie: {pagina} y {paginas} se vuelven campos de Word; cada línea, un párrafo
@@ -560,17 +587,29 @@ export async function htmlToDocx(editorEl, settings) {
   }));
   const footnotes = {};
   for (const [fid, n] of b.footIds) footnotes[n] = { children: [new Paragraph({ children: [new TextRun({ text: settings.footnotes[fid] || '', size: 20 })] })] };
-  const pageProps = (i) => ({
-    page: {
-      size: { width: Math.round(Math.min(pg.w, pg.h) * PX_TWIP), height: Math.round(Math.max(pg.w, pg.h) * PX_TWIP), orientation: pg.landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
-      margin: { top: Math.round(pg.mt * PX_TWIP), bottom: Math.round(pg.mb * PX_TWIP), left: Math.round(pg.ml * PX_TWIP), right: Math.round(pg.mr * PX_TWIP), header: 708, footer: 708 },
-      ...(pageBorderSide && i === 0 ? { borders: { pageBorderTop: pageBorderSide, pageBorderBottom: pageBorderSide, pageBorderLeft: pageBorderSide, pageBorderRight: pageBorderSide, pageBorders: { display: 'allPages', offsetFrom: 'text', zOrder: 'front' } } } : {}),
-      ...(i === 0 && (settings.firstPageNum || 1) !== 1 ? { pageNumbers: { start: settings.firstPageNum } } : {}),
-    },
-    ...(ln?.on ? { lineNumbers: { countBy: ln.every || 1, restart: ln.restart === 'page' ? 'newPage' : 'continuous', distance: Math.round((ln.dist ?? 18) * PX_TWIP) } } : {}),
-    ...(i === 0 && settings.hfFirst ? { titlePage: true } : {}),
-    ...(i > 0 ? { type: SectionType.CONTINUOUS } : {}),
-  });
+  const STYPE = { next: SectionType.NEXT_PAGE, cont: SectionType.CONTINUOUS, even: SectionType.EVEN_PAGE, odd: SectionType.ODD_PAGE };
+  const pageProps = (g, i) => {
+    const s = secs[g.sec]; const q = s.g;
+    return {
+      page: {
+        size: { width: Math.round(Math.min(q.w, q.h) * PX_TWIP), height: Math.round(Math.max(q.w, q.h) * PX_TWIP), orientation: q.landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
+        margin: { top: Math.round(q.mt * PX_TWIP), bottom: Math.round(q.mb * PX_TWIP), left: Math.round(q.ml * PX_TWIP), right: Math.round(q.mr * PX_TWIP), header: 708, footer: 708 },
+        ...(pageBorderSide ? { borders: { pageBorderTop: pageBorderSide, pageBorderBottom: pageBorderSide, pageBorderLeft: pageBorderSide, pageBorderRight: pageBorderSide, pageBorders: { display: 'allPages', offsetFrom: 'text', zOrder: 'front' } } } : {}),
+        ...((g.first && s.start != null) || (s.fmt && s.fmt !== 'decimal') ? { pageNumbers: { ...(g.first && s.start != null ? { start: s.start } : {}), ...(s.fmt && s.fmt !== 'decimal' ? { formatType: s.fmt } : {}) } } : {}),
+      },
+      ...(ln?.on ? { lineNumbers: { countBy: ln.every || 1, restart: ln.restart === 'page' ? 'newPage' : 'continuous', distance: Math.round((ln.dist ?? 18) * PX_TWIP) } } : {}),
+      ...(g.sec === 0 && i === 0 && settings.hfFirst ? { titlePage: true } : {}),
+      ...(i > 0 ? { type: g.first ? STYPE[s.type] || SectionType.NEXT_PAGE : SectionType.CONTINUOUS } : {}),
+    };
+  };
+  // encabezado/pie propio de una sección (no vinculado a la anterior)
+  const ownHF = (g) => {
+    const s = secs[g.sec]; if (!g.first || g.sec === 0) return {};
+    const o = {};
+    if (s.header != null) o.headers = { default: new Header({ children: s.header || pn.startsWith('header') ? hfParas(s.header, hNum, true) : [new Paragraph({})] }) };
+    if (s.footer != null) o.footers = { default: new Footer({ children: s.footer || pn.startsWith('footer') ? hfParas(s.footer, fNum, false) : [new Paragraph({})] }) };
+    return o;
+  };
   const doc = new Document({
     defaultTabStop: Math.round((settings.defTab || 47.24) * PX_TWIP),
     creator: settings.author || 'Escribiente',
@@ -595,9 +634,10 @@ export async function htmlToDocx(editorEl, settings) {
     evenAndOddHeaderAndFooters: settings.hfOddEven || undefined,
     features: settings.track ? { trackRevisions: true } : undefined,
     sections: sectionsData.map((g, i) => ({
-      properties: { ...pageProps(i), ...(g.cols > 1 ? { column: { count: g.cols, space: 708 } } : {}) },
+      properties: { ...pageProps(g, i), ...(g.cols > 1 ? { column: { count: g.cols, space: 708 } } : {}) },
       headers: i === 0 && Object.keys(hdrs).length ? hdrs : undefined,
       footers: i === 0 && Object.keys(ftrs).length ? ftrs : undefined,
+      ...ownHF(g),
       children: g.children,
     })),
   });
@@ -605,8 +645,21 @@ export async function htmlToDocx(editorEl, settings) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const withNotes = b.endIds.size ? await addEndnotes(bytes, [...b.endIds].map(([fid, k]) => [k, settings.endnotes[fid] || ''])) : bytes;
   const meta = collectMeta(editorEl, settings);
-  if (!meta) return withNotes;
+  if (!meta && !b.ccs?.length && !b.perms && !settings.protect) return withNotes;
   const zip = await JSZip.loadAsync(withNotes);
+  if (b.ccs?.length || b.perms) {
+    let d = await zip.file('word/document.xml').async('string');
+    const R = (re) => new RegExp(`<w:r>(?:(?!</w:r>).)*?${re}(?:(?!</w:r>).)*?</w:r>`, 'gs');
+    d = d.replace(R('\uE030(\\d+)\uE031'), (_, k) => `<w:sdt>${sdtPr(b.ccs[+k])}<w:sdtContent>`).replace(R('\uE032'), '</w:sdtContent></w:sdt>');
+    d = d.replace(R('\uE033(\\d+)\uE034'), (_, k) => `<w:permStart w:id="${k}" w:edGrp="everyone"/>`).replace(R('\uE035(\\d+)\uE036'), (_, k) => `<w:permEnd w:id="${k}"/>`);
+    zip.file('word/document.xml', d);
+  }
+  const prot = settings.protect && { forms: 'forms', readonly: 'readOnly', comments: 'comments', track: 'trackedChanges' }[settings.protect.mode];
+  if (prot) {
+    const set = zip.file('word/settings.xml');
+    if (set) { let x = await set.async('string'); const tag = `<w:documentProtection w:edit="${prot}" w:enforcement="1"/>`; x = x.includes('<w:defaultTabStop') ? x.replace('<w:defaultTabStop', `${tag}<w:defaultTabStop`) : x.replace(/(<w:settings[^>]*>)/, `$1${tag}`); zip.file('word/settings.xml', x); }
+  }
+  if (!meta) return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
   zip.file(META_DOCX, JSON.stringify(meta));
   let ct = await zip.file('[Content_Types].xml').async('string');
   if (!/Extension="json"/.test(ct)) ct = ct.replace(/(<Types[^>]*>)/, '$1<Default Extension="json" ContentType="application/json"/>');
@@ -614,6 +667,26 @@ export async function htmlToDocx(editorEl, settings) {
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
+// propiedades de un control de contenido (w:sdtPr) a partir de sus datos
+function sdtPr(el) {
+  const d = el.dataset; const o = [];
+  if (d.title) o.push(`<w:alias w:val="${xmlEsc(d.title)}"/>`);
+  if (d.tag) o.push(`<w:tag w:val="${xmlEsc(d.tag)}"/>`);
+  o.push(`<w:id w:val="${(Number(d.id) || 1) * 7919 + 100000}"/>`);
+  const lk = { sdt: 'sdtLocked', content: 'contentLocked', both: 'sdtContentLocked' }[d.lock]; if (lk) o.push(`<w:lock w:val="${lk}"/>`);
+  if (d.empty && d.cc !== 'check') o.push('<w:showingPlcHdr/>');
+  let its = []; try { its = JSON.parse(d.items || '[]'); } catch { /* */ }
+  const li = () => its.map(([a, v]) => `<w:listItem w:displayText="${xmlEsc(a)}" w:value="${xmlEsc(v)}"/>`).join('');
+  switch (d.cc) {
+    case 'text': o.push('<w:text/>'); break;
+    case 'drop': o.push(`<w:dropDownList${d.value != null ? ` w:lastValue="${xmlEsc(d.value)}"` : ''}>${li()}</w:dropDownList>`); break;
+    case 'combo': o.push(`<w:comboBox>${li()}</w:comboBox>`); break;
+    case 'date': o.push(`<w:date${d.date ? ` w:fullDate="${d.date}T00:00:00Z"` : ''}><w:dateFormat w:val="${xmlEsc(d.fmt || 'dd/MM/yyyy')}"/><w:lid w:val="es-MX"/><w:storeMappedDataAs w:val="dateTime"/><w:calendar w:val="gregorian"/></w:date>`); break;
+    case 'check': o.push(`<w14:checkbox><w14:checked w14:val="${d.checked === '1' ? 1 : 0}"/><w14:checkedState w14:val="2612" w14:font="MS Gothic"/><w14:uncheckedState w14:val="2610" w14:font="MS Gothic"/></w14:checkbox>`); break;
+    default:
+  }
+  return `<w:sdtPr>${o.join('')}</w:sdtPr>`;
+}
 // docx (la biblioteca) no genera notas al final: se agregan al paquete después.
 const xmlEsc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 async function addEndnotes(bytes, notes) {

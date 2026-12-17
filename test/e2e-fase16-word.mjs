@@ -273,6 +273,116 @@ try {
     await E(w, () => window.__escribiente.WD.toggleA11y(false));
     log('Comprobar accesibilidad: texto alternativo, encabezados de tabla, niveles de título, vínculos, contraste y párrafos vacíos, con corrección rápida');
   }
+
+  if (part('sec')) {
+    // ---------------------------------------------------------------- saltos de sección con página propia
+    const LONG = LOREM.repeat(2);
+    await setDoc(`<p id="s1">Primera sección. ${LONG}</p><p id="s2">Fin de la primera.</p><p id="s3">Tabla ancha. ${LONG}</p><p id="s4">Más.</p>`); await wait(300);
+    await caretEnd(w, '#s2');
+    await E(w, () => window.__escribiente.SC.insertBreak('next')); await wait(300);
+    // la sección 2 en horizontal, con márgenes estrechos y numeración en romanos desde i
+    await E(w, () => { const SC = window.__escribiente.SC; SC.setSectionPage(1, { landscape: true, ml: 48, mr: 48 }); SC.applySection(1, { type: 'next', restart: true, start: 1, fmt: 'lowerRoman', linkH: false, header: 'Anexo {pagina}', linkF: true }); });
+    await E(w, () => { window.__escribiente.state.pageNumbers = 'footer-center'; window.__escribiente.state.header = 'Informe'; window.__escribiente.paginate(); }); await wait(300);
+    let st = await E(w, () => { const S = window.__escribiente.state; const sh = [...document.querySelectorAll('#pages .sheet, .pages .sheet')]; return { pages: S.pages, geo: S.pageGeo.map((g) => `${Math.round(g.w)}x${Math.round(g.h)}`), labels: S.pageLabels, hdr: sh.map((x) => x.querySelector('.hf.top')?.textContent || ''), s3w: Math.round(document.getElementById('s3').getBoundingClientRect().width), s1w: Math.round(document.getElementById('s1').getBoundingClientRect().width), s3page: window.__escribiente.IN.pageOfNode(document.getElementById('s3')) }; });
+    console.log('  ', JSON.stringify(st));
+    assert.equal(st.pages, 2); assert.deepEqual(st.geo, ['816x1056', '1056x816']); assert.deepEqual(st.labels, ['1', 'i']);
+    assert.equal(st.s3page, 2); assert.ok(st.s3w > st.s1w + 300, 'el texto de la sección horizontal es más ancho');
+    assert.match(st.hdr[0], /Informe/); assert.match(st.hdr[1], /Anexo i/);
+    // página impar: agrega una página en blanco si hace falta
+    await caretEnd(w, '#s3'); await E(w, () => window.__escribiente.SC.insertBreak('odd')); await wait(400);
+    st = await E(w, () => ({ pages: window.__escribiente.state.pages, p4: window.__escribiente.IN.pageOfNode(document.getElementById('s4')) }));
+    assert.deepEqual(st, { pages: 3, p4: 3 }, JSON.stringify(st));
+    await E(w, () => window.__escribiente.SC.setBreakType(document.querySelectorAll('#editor > .sb')[1], 'cont')); await wait(300);
+    assert.equal(await E(w, () => window.__escribiente.IN.pageOfNode(document.getElementById('s4'))), 2, 'continua: en la misma página');
+    log('Saltos de sección: página siguiente con orientación, márgenes, numeración y encabezado propios; página impar y continua');
+    // guardar y volver a abrir
+    const snap = () => E(w, () => { const S = window.__escribiente.state; return { pages: S.pages, geo: S.pageGeo.map((g) => `${Math.round(g.w)}x${Math.round(g.h)}`).join(','), labels: S.pageLabels.join(','), types: [...document.querySelectorAll('#editor > .sb')].map((x) => x.dataset.type).join(','), hdr: [...document.querySelectorAll('.pages .sheet .hf.top')].map((x) => x.textContent).join('|') }; });
+    const exp = await snap();
+    for (const [ext, lab] of [['docx', 'Word'], ['odt', 'ODT']]) {
+      await w.evaluate(async ([e, l]) => window.__shell.saveAsFormat(e, l), [ext, lab]); await wait(900);
+      const file = path.join(out, `${UNTITLED}.${ext}`);
+      const z = await JSZip.loadAsync(fs.readFileSync(file));
+      if (ext === 'docx') { const d = await z.file('word/document.xml').async('string'); assert.match(d, /<w:pgSz[^>]*w:orient="landscape"/); assert.match(d, /<w:pgNumType[^>]*w:fmt="lowerRoman"[^>]*\/>|<w:pgNumType[^>]*w:start="1"[^>]*w:fmt="lowerRoman"/); assert.match(d, /<w:type w:val="continuous"\/>/); }
+      else { const d = await z.file('styles.xml').async('string'); assert.match(d, /style:print-orientation="landscape"/); }
+      await reopen(w, file); await wait(900);
+      const r = await snap();
+      assert.deepEqual(r, exp, `${ext}: ${JSON.stringify(r)}`);
+      if (hasSoffice) {
+        const lo = path.join(out, `lo-sec-${ext}`); fs.mkdirSync(lo, { recursive: true }); const to = ext === 'docx' ? 'odt' : 'docx';
+        execFileSync('soffice', ['--headless', '--convert-to', to, '--outdir', lo, file], { stdio: 'ignore', timeout: 120000 });
+        await reopen(w, path.join(lo, `${UNTITLED}.${to}`)); await wait(1000);
+        const q = await snap();
+        console.log(`  LibreOffice ${ext}→${to}: ${JSON.stringify(q)}`);
+        assert.equal(q.geo, exp.geo, `LO ${ext}→${to} geometría`); assert.equal(q.labels, exp.labels, `LO ${ext}→${to} numeración`);
+        await reopen(w, file); await wait(600);
+      }
+    }
+    log(`Secciones se guardan en .docx y .odt${hasSoffice ? ' y sobreviven a LibreOffice' : ''}`);
+  }
+  if (part('cc')) {
+    // ---------------------------------------------------------------- controles de contenido y restringir edición
+    await setDoc('<p id="f1">Nombre: </p><p id="f2">Acepto: </p><p id="f3">País: </p><p id="f4">Fecha: </p><p id="f5">Texto libre.</p>'); await wait(200);
+    const CCi = (sel, type) => E(w, ([s2, ty]) => { const ed = document.getElementById('editor'); ed.focus(); const el = document.querySelector(s2); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); window.__escribiente.saveSelection(); const c = window.__escribiente.CC.insertControl(ty); return !!c; }, [sel, type]);
+    for (const [s2, ty] of [['#f1', 'text'], ['#f2', 'check'], ['#f3', 'drop'], ['#f4', 'date']]) assert.ok(await CCi(s2, ty), ty);
+    await E(w, () => { const c = document.querySelector('#f1 .cc'); c.dataset.title = 'Nombre'; c.dataset.tag = 'nombre'; const d = document.querySelector('#f3 .cc'); d.dataset.items = JSON.stringify([['México', 'MX'], ['España', 'ES']]); });
+    assert.equal(await E(w, () => document.querySelector('#f1 .cc').dataset.empty), '1', 'marcador de posición');
+    // escribir en el control de texto (el marcador se reemplaza)
+    await w.click('#f1 .cc'); await w.keyboard.type('Ana López'); await wait(100);
+    assert.equal(await E(w, () => document.querySelector('#f1 .cc').textContent.replace(/\u200B/g, '')), 'Ana López');
+    // casilla y lista desplegable
+    await w.click('#f2 .cc'); await wait(80);
+    assert.deepEqual(await E(w, () => { const c = document.querySelector('#f2 .cc'); return [c.dataset.checked, c.textContent]; }), ['1', '☒']);
+    await w.click('#f3 .cc'); await wait(120);
+    assert.equal(await E(w, () => document.querySelectorAll('.dropdown .mi').length), 2);
+    await E(w, () => [...document.querySelectorAll('.dropdown .mi')].find((b) => b.textContent === 'España').click()); await wait(80);
+    assert.deepEqual(await E(w, () => { const c = document.querySelector('#f3 .cc'); return [c.dataset.value, c.textContent]; }), ['ES', 'España']);
+    // selector de fecha
+    await w.click('#f4 .cc'); await wait(120);
+    await E(w, () => { const i = document.querySelector('.cc-datebox input'); i.value = '2026-12-17'; i.dispatchEvent(new Event('change')); }); await wait(80);
+    await E(w, () => { const c = document.querySelector('#f4 .cc'); c.dataset.fmt = "d 'de' MMMM 'de' yyyy"; window.__escribiente.CC.render(c); });
+    assert.match(await E(w, () => document.querySelector('#f4 .cc').textContent), EN ? /^17 de December de 2026$/ : /^17 de diciembre de 2026$/);
+    log('Controles de contenido: texto con marcador de posición, casilla, lista desplegable y selector de fecha');
+    // restringir edición: solo se llenan los campos
+    await E(w, () => window.__escribiente.CC.protect('forms', 'secreto')); await wait(100);
+    await caretEnd(w, '#f5'); await w.keyboard.type('XYZ'); await wait(80);
+    assert.equal(await E(w, () => document.getElementById('f5').textContent), 'Texto libre.', 'fuera de los campos no se escribe');
+    await E(w, () => window.__escribiente.onCommand('insertTable')); await wait(80);
+    assert.equal(await E(w, () => document.querySelectorAll('#editor table').length), 0, 'los comandos de edición se bloquean');
+    await w.click('#f2 .cc'); await wait(60);
+    assert.equal(await E(w, () => document.querySelector('#f2 .cc').dataset.checked), '0', 'la casilla sí se puede marcar');
+    await w.click('#f1 .cc'); await w.keyboard.press('End'); await w.keyboard.type(' R.'); await wait(80);
+    assert.match(await E(w, () => document.querySelector('#f1 .cc').textContent), /Ana López R\.$/);
+    // Tab pasa al siguiente campo
+    await w.keyboard.press('Tab'); await wait(60);
+    assert.ok(await E(w, () => { const s2 = getSelection(); const n = s2.anchorNode; const el = n && (n.nodeType === 3 ? n.parentElement : n); return !!(el?.closest?.('#f2') || el?.querySelector?.('#f2 .cc') || el?.id === 'f2'); }), 'Tab lleva a la casilla');
+    assert.equal(await E(w, () => window.__escribiente.CC.unprotect('mala')), false);
+    assert.ok(await E(w, () => !!window.__escribiente.state.protect));
+    await E(w, () => window.__escribiente.CC.protect('forms', '')); await wait(50);
+    log('Restringir edición (rellenando formularios): solo se llenan los campos, Tab avanza y la contraseña se comprueba');
+    // guardar y volver a abrir
+    const snap = () => E(w, () => ({ cc: [...document.querySelectorAll('#editor .cc')].map((c) => [c.dataset.cc, c.dataset.empty ? '' : c.textContent.replace(/\u200B/g, '').trim(), c.dataset.checked || '', c.dataset.value || '', c.dataset.date || '', c.dataset.title || ''].join(':')).join('|'), prot: window.__escribiente.state.protect?.mode || '' }));
+    const exp = await snap();
+    for (const [ext, lab] of [['docx', 'Word'], ['odt', 'ODT']]) {
+      await w.evaluate(async ([e, l]) => window.__shell.saveAsFormat(e, l), [ext, lab]); await wait(900);
+      const file = path.join(out, `${UNTITLED}.${ext}`);
+      const z = await JSZip.loadAsync(fs.readFileSync(file));
+      if (ext === 'docx') { const d = await z.file('word/document.xml').async('string'); for (const re of [/<w:sdt>/, /<w14:checkbox>/, /<w:dropDownList/, /<w:date w:fullDate="2026-12-17/, /<w:alias w:val="Nombre"\/>/]) assert.match(d, re); assert.match(await z.file('word/settings.xml').async('string'), /<w:documentProtection w:edit="forms" w:enforcement="1"\/>/); }
+      else { const d = await z.file('content.xml').async('string'); assert.match(d, /<loext:content-control[^>]*loext:checkbox="true"/); assert.match(d, /loext:dropdown="true"/); }
+      await reopen(w, file); await wait(900);
+      assert.deepEqual(await snap(), exp, ext);
+      if (hasSoffice) {
+        const lo = path.join(out, `lo-cc-${ext}`); fs.mkdirSync(lo, { recursive: true }); const to = ext === 'docx' ? 'odt' : 'docx';
+        execFileSync('soffice', ['--headless', '--convert-to', to, '--outdir', lo, file], { stdio: 'ignore', timeout: 120000 });
+        await reopen(w, path.join(lo, `${UNTITLED}.${to}`)); await wait(1000);
+        const q = await snap();
+        console.log(`  LibreOffice ${ext}→${to}: ${JSON.stringify(q)}`);
+        assert.equal(q.cc.split('|').map((c) => c.split(':').slice(0, 3).join(':')).join('|'), exp.cc.split('|').map((c) => c.split(':').slice(0, 3).join(':')).join('|'), `LO ${ext}→${to}`);
+        await reopen(w, file); await wait(600);
+      }
+    }
+    await E(w, () => window.__escribiente.CC.unprotect('')); 
+    log(`Controles y protección se guardan en .docx y .odt${hasSoffice ? ' y sobreviven a LibreOffice' : ''}`);
+  }
   // @@MAS@@
   await closeApp('escribiente'); await wait(600);
   assert.deepEqual(pageErrors, [], `errores en las ventanas:\n${pageErrors.join('\n')}`);

@@ -216,10 +216,9 @@ export function goTo(kind, spec) {
     n = Math.max(1, Math.min(pages, Math.round(n)));
     const i = (C.state.pageOf || []).findIndex((p) => p === n - 1);
     const blk = i >= 0 ? ed.children[i] : null;
-    const { S } = C.pageDims(); const z = C.state.zoom / 100;
-    C.scroller.scrollTo({ top: Math.max(0, (n - 1) * S * z) });
-    if (blk) scrollTo(blk); else C.scroller.scrollTo({ top: Math.max(0, (n - 1) * S * z) });
-    C.scroller.scrollTop = Math.max(0, (n - 1) * S * z);
+    const top = Math.max(0, pageTop(n - 1) * (C.state.zoom / 100));
+    if (blk) scrollTo(blk);
+    C.scroller.scrollTop = top;
     return n;
   }
   const lists = {
@@ -246,9 +245,16 @@ export function goTo(kind, spec) {
   if (it.range) { const s = getSelection(); ed.focus({ preventScroll: true }); s.removeAllRanges(); s.addRange(it.range); C.saveSelection(); scrollTo(it.node, false); } else scrollTo(it);
   return idx + 1;
 }
+// posición de cada página (las secciones pueden tener páginas de distinto tamaño)
+function pageTop(i) {
+  const g = C.state.pageGeo?.[i]; if (g) return g.T;
+  const { S } = C.pageDims(); return i * S;
+}
 function curPage() {
-  const { S } = C.pageDims(); const z = C.state.zoom / 100;
-  return Math.floor((C.scroller.scrollTop + 80) / (S * z)) + 1;
+  const z = C.state.zoom / 100; const y = (C.scroller.scrollTop + 80) / z;
+  const geo = C.state.pageGeo;
+  if (geo?.length) { let k = 0; while (k + 1 < geo.length && geo[k + 1].T <= y) k++; return k + 1; }
+  const { S } = C.pageDims(); return Math.floor(y / S) + 1;
 }
 // comienzo de cada línea del documento (para «Ir a línea»)
 function lineStarts() {

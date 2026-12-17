@@ -8,6 +8,7 @@ import { ommlToLatex, OMML_NS } from './omml.js';
 import { META_DOCX, applyMeta } from './meta.js';
 import { readComments, wrapMarks, sanitize, MK0, MK1, b64 } from './docx-in.js';
 import { fromDrawingXml, attrsFor } from './imagen.js';
+import { dateFmtFromLo } from './controles.js';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -29,6 +30,32 @@ const num = (v) => (v == null || v === '' ? null : Number(v));
 // Valor booleano de propiedades como <w:b/>, <w:b w:val="0"/>
 const onOff = (el) => { if (!el) return undefined; const v = av(el, 'val'); return !(v === '0' || v === 'false' || v === 'off'); };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// control de contenido de Word (w:sdt) → datos de span.cc; null si no es un control de formulario
+const W14 = 'http://schemas.microsoft.com/office/word/2010/wordml';
+function ccAttrs(sdt) {
+  const pr = kid(sdt, 'sdtPr'); if (!pr) return null;
+  if (['docPartObj', 'docPartList', 'citation', 'bibliography', 'equation', 'group', 'picture'].some((k) => kid(pr, k))) return null;
+  const cb = pr.getElementsByTagNameNS(W14, 'checkbox')[0];
+  const type = cb ? 'check' : kid(pr, 'dropDownList') ? 'drop' : kid(pr, 'comboBox') ? 'combo' : kid(pr, 'date') ? 'date' : kid(pr, 'text') ? 'text' : 'rich';
+  const at = { cc: type };
+  const alias = av(kid(pr, 'alias'), 'val'); if (alias) at.title = alias;
+  const tag = av(kid(pr, 'tag'), 'val'); if (tag) at.tag = tag;
+  const lk = { sdtLocked: 'sdt', contentLocked: 'content', sdtContentLocked: 'both' }[av(kid(pr, 'lock'), 'val')]; if (lk) at.lock = lk;
+  if (kid(pr, 'showingPlcHdr') && type !== 'check') at.empty = '1';
+  const list = kid(pr, 'dropDownList') || kid(pr, 'comboBox');
+  if (list) { at.items = JSON.stringify([...list.children].filter((c) => c.localName === 'listItem').map((c) => { const v = av(c, 'value') ?? ''; return [av(c, 'displayText') ?? v, v]; })); const lv = av(list, 'lastValue'); if (lv != null) at.value = lv; }
+  const dt = kid(pr, 'date');
+  if (dt) { const fd = av(dt, 'fullDate'); if (fd) at.date = fd.slice(0, 10); at.fmt = av(kid(dt, 'dateFormat'), 'val') || 'dd/MM/yyyy'; if (/[DY"]|NN/.test(at.fmt)) at.fmt = dateFmtFromLo(at.fmt); }
+  if (cb) { const c = cb.getElementsByTagNameNS(W14, 'checked')[0]; const v = c && (c.getAttributeNS(W14, 'val') || c.getAttribute('w14:val')); at.checked = v === '1' || v === 'true' ? '1' : '0'; }
+  return at;
+}
+function ccSpan(at, inner) {
+  const a = { ...at }; const text = inner.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
+  if (a.empty) a.ph = text;
+  if ((a.cc === 'drop' || a.cc === 'combo') && a.value == null && !a.empty) { try { const it = JSON.parse(a.items).find((x) => x[0] === text); if (it) a.value = it[1]; } catch { /* */ } }
+  const attrs = Object.entries(a).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
+  return `<span class="cc" ${attrs}>${a.cc === 'check' ? '' : inner}</span>`;
+}
 const mk = (txt) => esc(MK0 + txt + MK1);
 
 const HIGHLIGHT = { yellow: '#FFFF00', green: '#00FF00', cyan: '#00FFFF', magenta: '#FF00FF', blue: '#0000FF', red: '#FF0000', darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000', darkYellow: '#808000', darkGray: '#808080', lightGray: '#C0C0C0', black: '#000000', white: '#FFFFFF' };
@@ -414,7 +441,15 @@ export async function readDocx(bytes) {
         case 'commentRangeStart': { const id = av(n, 'id'); if (!replyIds.has(id)) out.html += mk(`c:${id}`); break; }
         case 'commentRangeEnd': { const id = av(n, 'id'); if (!replyIds.has(id)) out.html += mk(`/c:${id}`); break; }
         case 'bookmarkStart': { const nm = av(n, 'name'); if (nm && !nm.startsWith('_GoBack')) out.html += `<a id="${esc(nm)}" class="bm"></a>`; break; }
-        case 'smartTag': case 'customXml': case 'sdt': case 'sdtContent': await inline(ln === 'sdt' ? (kid(n, 'sdtContent') || n) : n, base, relMap, b, out); break;
+        case 'sdt': {
+          const at = ccAttrs(n); const body = kid(n, 'sdtContent') || n;
+          if (!at) { await inline(body, base, relMap, b, out); break; }
+          const sub = { html: '', boxes: out.boxes }; await inline(body, base, relMap, b, sub);
+          out.html += ccSpan(at, sub.html); break;
+        }
+        case 'permStart': out.html += '<span class="perm">'; break;
+        case 'permEnd': out.html += '</span>'; break;
+        case 'smartTag': case 'customXml': case 'sdtContent': await inline(n, base, relMap, b, out); break;
         case 'AlternateContent': { const ch = kid(n, 'Choice') || kid(n, 'Fallback'); if (ch) await inline(ch, base, relMap, b, out); break; }
         default:
       }
@@ -655,7 +690,7 @@ export async function readDocx(bytes) {
     const closeAll = () => closeTo(-1);
     let prevStyle = null; let prevCtx = false; let dropPending = null;
     const nodes = [];
-    const flat = (el) => { for (const n of el.children) { if (n.localName === 'sdt') { const c = kid(n, 'sdtContent'); if (c) flat(c); } else if (n.localName === 'customXml' || n.localName === 'smartTag') flat(n); else nodes.push(n); } };
+    const flat = (el) => { for (const n of el.children) { if (n.localName === 'sdt') { const c = kid(n, 'sdtContent'); const at = c && ccAttrs(n); const ps = c ? [...c.children].filter((x) => x.localName === 'p') : []; if (at && ps.length === 1 && c.children.length === 1) { ps[0]._cc = at; nodes.push(ps[0]); } else if (c) flat(c); } else if (n.localName === 'customXml' || n.localName === 'smartTag') flat(n); else nodes.push(n); } };
     flat(container);
     for (const n of nodes) {
       if (n.localName === 'p') {
@@ -663,6 +698,7 @@ export async function readDocx(bytes) {
         // letra capital de Word: párrafo con marco que se une al párrafo siguiente
         if (pr.p.dropCap) { dropPending = { text: pr.html.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim(), mode: pr.p.dropCap, lines: pr.p.dropLines, dist: pr.p.dropDist ? +(pr.p.dropDist / 567).toFixed(2) : 0 }; continue; }
         let phtml = pr.html;
+        if (n._cc) phtml = phtml.replace(/^(<(p|h\d|blockquote)\b[^>]*>)([\s\S]*)(<\/\2>)$/, (m0, o, tg, inner, c) => o + ccSpan(n._cc, inner) + c);
         if (dropPending) { const d = dropPending; dropPending = null; if (d.text) phtml = phtml.replace(/^(<[^>]+>)/, `$1<span class="dropcap" data-mode="${d.mode === 'margin' ? 'margin' : 'drop'}" data-lines="${d.lines}"${d.dist ? ` data-dist="${d.dist}"` : ''} style="--dcl:${d.lines}${d.dist ? `;--dcd:${d.dist}cm` : ''}">${d.text}</span>`); }
         // espaciado contextual: sin espacio entre párrafos del mismo estilo
         if (pr.p.contextual && prevCtx && pr.styleId === prevStyle) {
@@ -695,7 +731,7 @@ export async function readDocx(bytes) {
         }
         if (pr.boxes.length) { closeAll(); html += pr.boxes.join(''); }
         if (pr.pageBreak) { closeAll(); html += '<div class="pb" contenteditable="false"></div>'; }
-        if (pr.sect && sections) { closeAll(); sections.push(pr.sect); html += `<!--sect:${num(av(kid(pr.sect, 'cols'), 'num')) || 1}-->`; const type = av(kid(pr.sect, 'type'), 'val'); if (type !== 'continuous') html += '<div class="pb" contenteditable="false"></div>'; }
+        if (pr.sect && sections) { closeAll(); sections.push(pr.sect); html += `<!--sect:${sections.length - 1}-->`; }
       } else if (n.localName === 'tbl') { closeAll(); prevStyle = null; html += await table(n, relMap, b); }
       else if (n.localName === 'sectPr') { if (sections) sections.push(n); }
       else if (n.namespaceURI === OMML_NS && n.localName === 'oMathPara') { closeAll(); const tex = ommlToLatex(n); if (tex) html += `<p style="text-align:center">${mk(`q:${b64(tex)}`)}</p>`; }
@@ -711,27 +747,23 @@ export async function readDocx(bytes) {
   // la última página no necesita salto
   html = html.replace(/(<div class="pb" contenteditable="false"><\/div>)+$/, '');
 
-  // página (última sección)
-  const sect = sections[sections.length - 1];
+  // página: la de la primera sección; cada sección siguiente que cambia la página, la numeración o el
+  // encabezado se vuelve un salto de sección (div.pb.sb); las que solo cambian columnas, bloques div.cols
+  const sect = sections[0];
   let page = null; let header = ''; let footer = ''; let columns = 1; const extraPage = {};
-  if (sect) {
-    const sz = kid(sect, 'pgSz'); const mar = kid(sect, 'pgMar');
+  const geoOf = (sc) => {
+    const sz = kid(sc, 'pgSz'); const mar = kid(sc, 'pgMar');
     const w = num(av(sz, 'w')), hh = num(av(sz, 'h'));
-    if (w && hh) page = { w: Math.round(w * TWIP_PX), h: Math.round(hh * TWIP_PX), mt: Math.round(Math.abs(num(av(mar, 'top')) ?? 1440) * TWIP_PX), mb: Math.round(Math.abs(num(av(mar, 'bottom')) ?? 1440) * TWIP_PX), ml: Math.round((num(av(mar, 'left')) ?? 1440) * TWIP_PX), mr: Math.round((num(av(mar, 'right')) ?? 1440) * TWIP_PX), landscape: w > hh };
+    return w && hh ? { w: Math.round(w * TWIP_PX), h: Math.round(hh * TWIP_PX), mt: Math.round(Math.abs(num(av(mar, 'top')) ?? 1440) * TWIP_PX), mb: Math.round(Math.abs(num(av(mar, 'bottom')) ?? 1440) * TWIP_PX), ml: Math.round((num(av(mar, 'left')) ?? 1440) * TWIP_PX), mr: Math.round((num(av(mar, 'right')) ?? 1440) * TWIP_PX), landscape: w > hh } : null;
+  };
+  const fmtOf = (sc) => av(kid(sc, 'pgNumType'), 'fmt') || 'decimal';
+  const startOf = (sc) => num(av(kid(sc, 'pgNumType'), 'start'));
+  if (sect) {
+    page = geoOf(sect);
     columns = num(av(kid(sect, 'cols'), 'num')) || 1;
-    // secciones intermedias con varias columnas → bloques div.cols (como los crea Escribiente)
-    if (/<!--sect:\d+-->/.test(html)) {
-      const parts = html.split(/<!--sect:(\d+)-->/); let out2 = '';
-      for (let i = 0; i < parts.length; i += 2) {
-        const n2 = i + 1 < parts.length ? Number(parts[i + 1]) : columns;
-        let seg = parts[i]; const lead = /^(<div class="pb" contenteditable="false"><\/div>)/.exec(seg); if (lead) { out2 += lead[1]; seg = seg.slice(lead[1].length); }
-        out2 += n2 > 1 && seg.trim() ? `<div class="cols" data-n="${n2}" style="column-count:${n2}">${seg}</div>` : seg;
-      }
-      html = out2; columns = 1;
-    }
     // encabezado y pie predeterminados como texto, con {pagina} y {paginas}
-    const hfText = async (kind, which = 'default') => {
-      const ref = kids(sect, `${kind}Reference`).find((x) => av(x, 'type') === which) || (which === 'default' ? kids(sect, `${kind}Reference`).find((x) => !av(x, 'type')) : null);
+    const hfText = async (kind, which = 'default', sc = sect) => {
+      const ref = kids(sc, `${kind}Reference`).find((x) => av(x, 'type') === which) || (which === 'default' ? kids(sc, `${kind}Reference`).find((x) => !av(x, 'type')) : null);
       if (!ref) return '';
       const rel = docRels.get(avNs(ref, 'id')); if (!rel) return '';
       const d = await xml(`word/${rel.target}`); if (!d) return '';
@@ -757,6 +789,41 @@ export async function readDocx(bytes) {
       return lines.join('\n');
     };
     header = await hfText('header'); footer = await hfText('footer');
+    // documentos con el encabezado solo en la última sección (como los guardaban versiones anteriores)
+    const lastS = sections[sections.length - 1];
+    if (!header && !kids(sect, 'headerReference').length) header = await hfText('header', 'default', lastS);
+    if (!footer && !kids(sect, 'footerReference').length) footer = await hfText('footer', 'default', lastS);
+    if (fmtOf(sect) !== 'decimal') extraPage.pageNumFmt = fmtOf(sect);
+    if (/<!--sect:\d+-->/.test(html)) {
+      const parts = html.split(/<!--sect:(\d+)-->/); let out2 = '';
+      const same = (a, b2) => a && b2 && ['w', 'h', 'mt', 'mb', 'ml', 'mr'].every((k) => Math.abs(a[k] - b2[k]) <= 1);
+      let effH = header; let effF = footer; let effFmt = fmtOf(sect);
+      for (let i = 0, j = 0; i < parts.length; i += 2, j++) {
+        const sc = sections[j] || sections[sections.length - 1];
+        let seg = parts[i];
+        if (j > 0) {
+          const prev = sections[j - 1]; const ty = av(kid(sc, 'type'), 'val') || 'nextPage';
+          const g = geoOf(sc); const hRef = kids(sc, 'headerReference').some((x) => (av(x, 'type') || 'default') === 'default'); const fRef = kids(sc, 'footerReference').some((x) => (av(x, 'type') || 'default') === 'default');
+          const h2 = hRef ? await hfText('header', 'default', sc) : effH; const f2 = fRef ? await hfText('footer', 'default', sc) : effF;
+          const colsOf = (x) => num(av(kid(x, 'cols'), 'num')) || 1;
+          const real = ty !== 'continuous' || colsOf(sc) === colsOf(prev) || !same(g, geoOf(prev)) || startOf(sc) != null || fmtOf(sc) !== effFmt || h2 !== effH || f2 !== effF;
+          if (real) {
+            const type = { continuous: 'cont', evenPage: 'even', oddPage: 'odd' }[ty] || 'next';
+            const at = [`data-type="${type}"`];
+            if (g && type !== 'cont') at.push(...['w', 'h', 'mt', 'mb', 'ml', 'mr'].map((k) => `data-${k}="${g[k]}"`), `data-land="${g.landscape ? 1 : 0}"`);
+            if (startOf(sc) != null) at.push(`data-start="${startOf(sc)}"`);
+            if (fmtOf(sc) !== effFmt) { at.push(`data-fmt="${fmtOf(sc)}"`); effFmt = fmtOf(sc); }
+            const esc = (x) => x.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+            if (h2 !== effH) { at.push(`data-header="${esc(h2)}"`); effH = h2; }
+            if (f2 !== effF) { at.push(`data-footer="${esc(f2)}"`); effF = f2; }
+            out2 += `<div class="pb sb" contenteditable="false" ${at.join(' ')}></div>`;
+          }
+        }
+        const n2 = num(av(kid(sc, 'cols'), 'num')) || 1;
+        out2 += n2 > 1 && seg.trim() ? `<div class="cols" data-n="${n2}" style="column-count:${n2}">${seg}</div>` : seg;
+      }
+      html = out2; columns = 1;
+    }
     // primera página distinta, pares e impares, borde de página, números de línea, número inicial
     if (kid(sect, 'titlePg') && av(kid(sect, 'titlePg'), 'val') !== '0' && av(kid(sect, 'titlePg'), 'val') !== 'false') { extraPage.hfFirst = true; extraPage.headerFirst = await hfText('header', 'first'); extraPage.footerFirst = await hfText('footer', 'first'); }
     if (settingsXml?.getElementsByTagNameNS(W, 'evenAndOddHeaders')[0]) { extraPage.hfOddEven = true; extraPage.headerEven = await hfText('header', 'even'); extraPage.footerEven = await hfText('footer', 'even'); }
@@ -774,8 +841,13 @@ export async function readDocx(bytes) {
   // referencia a un título sin modificador: «Figura 1» (como en Word)
   box.querySelectorAll('.fld[data-fld="ref"][data-show="text"]').forEach((r) => { const a = box.querySelector(`a.bm[id="${CSS.escape(r.dataset.ref || '')}"]`); if (a?.closest('p.caption')) r.dataset.show = 'label'; });
   let meta = null; try { const mt = await zip.file(META_DOCX)?.async('string'); if (mt) meta = JSON.parse(mt); } catch { /* */ }
+  // protección del documento (Restringir edición) y textos de marcador de posición de los controles
+  const dp = settingsXml?.getElementsByTagNameNS(W, 'documentProtection')[0];
+  const dpOn = dp && ['1', 'true', 'on'].includes(av(dp, 'enforcement'));
+  const protect = meta?.protect || (dpOn ? { mode: { forms: 'forms', readOnly: 'readonly', comments: 'comments', trackedChanges: 'track' }[av(dp, 'edit')] || 'readonly' } : null);
+  if (Array.isArray(meta?.ccPh)) box.querySelectorAll('.cc').forEach((c, i) => { if (meta.ccPh[i]) c.dataset.ph = meta.ccPh[i]; });
   const { sources } = applyMeta(box, meta, comments, (tex) => { try { return temml.renderToString(tex, { annotate: true }); } catch { return null; } });
-  return { html: box.innerHTML || '<p><br></p>', page, footnotes, endnotes, comments, sources, header, footer, columns, ...extraPage, defTab: dts ? Math.round(dts * TWIP_PX * 100) / 100 : null, chapnum, styles: Object.fromEntries(usedStyles), warnings: warnings.size ? [`No se pudieron conservar del todo: ${[...warnings].join(', ')}`] : [] };
+  return { html: box.innerHTML || '<p><br></p>', page, footnotes, endnotes, comments, sources, header, footer, columns, protect, ...extraPage, defTab: dts ? Math.round(dts * TWIP_PX * 100) / 100 : null, chapnum, styles: Object.fromEntries(usedStyles), warnings: warnings.size ? [`No se pudieron conservar del todo: ${[...warnings].join(', ')}`] : [] };
 }
 
 function fmtNum(v, f) {

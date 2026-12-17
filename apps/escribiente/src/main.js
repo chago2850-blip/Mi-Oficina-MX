@@ -17,6 +17,8 @@ import * as PG2 from './pegar.js';
 import * as AR from './archivo.js';
 import * as IM from './imagen.js';
 import * as WD from './word.js';
+import * as SC from './seccion.js';
+import * as CC from './controles.js';
 import { FONT_LIST, SYSTEM_FONTS, onSystemFonts, addFontOptions } from '../../shared/fuentes.js';
 import { rtfToHtml } from './rtf.js';
 import { odtToHtml, htmlToOdt } from './odt.js';
@@ -422,15 +424,38 @@ function pageDims() {
 
 function paginate() {
   const p = state.page;
-  const { W, Hp, H, S, cw } = pageDims();
-  editor.style.left = `${p.ml}px`;
+  const { H, cw } = pageDims();
+  // secciones (saltos de sección con su propia página): geometría de cada una
+  const secs = SC.sections();
+  const W = Math.max(...secs.map((x) => x.g.w));
+  const g0 = secs[0].g; const cwOf = (g) => g.w - g.ml - g.mr; const leftOf = (g) => (W - g.w) / 2 + g.ml;
+  editor.style.left = `${leftOf(g0)}px`;
   editor.style.top = `${p.mt}px`;
   editor.style.width = `${cw}px`;
   pagesEl.style.width = `${W}px`;
-  F.layoutTabs();
   // filas de relleno y encabezados repetidos de la paginación anterior
   editor.querySelectorAll('tr.tpush, tr.trep').forEach((r) => r.remove());
   const blocks = [...editor.children];
+  // sección de cada bloque y ancho/posición de los bloques de secciones con otra página
+  let si0 = 0; const secOf = blocks.map((b) => { if (b.classList.contains('sb')) { si0++; b.dataset.label = SC.labelOf(b.dataset.type); } return si0; });
+  blocks.forEach((b, i) => {
+    const g = secs[secOf[i]].g; const dx = leftOf(g) - leftOf(g0); const dw = cwOf(g) - cw;
+    if (Math.abs(dx) < 0.5 && Math.abs(dw) < 0.5) { if (b.dataset.sx) { delete b.dataset.sx; b.style.removeProperty('--sx'); b.style.removeProperty('--sw'); } return; }
+    b.dataset.sx = '1'; b.style.setProperty('--sx', `${dx}px`);
+    if (b.tagName !== 'TABLE') { b.style.removeProperty('--sw'); const c0 = getComputedStyle(b); b.style.setProperty('--sw', `${cwOf(g) - (parseFloat(c0.marginLeft) || 0) - (parseFloat(c0.marginRight) || 0)}px`); }
+  });
+  F.layoutTabs();
+  // páginas: cada una con la geometría de su sección; se crean a medida que hace falta
+  const gap = p.gap;
+  const pages = [{ sec: 0, T: 0 }];
+  let flowSec = 0;
+  const G = (k) => secs[pages[k].sec].g;
+  const addPage = (sec) => { const l = pages[pages.length - 1]; pages.push({ sec, T: l.T + secs[l.sec].g.h + gap }); };
+  const CS = (k) => { while (k >= pages.length) addPage(flowSec); return pages[k].T + G(k).mt - p.mt; };
+  const HH = (k) => { CS(k); const g = G(k); return g.h - g.mt - g.mb; };
+  const NS = (k) => CS(k + 1);
+  let hint = 0;
+  const pageAtY = (y) => { let k = Math.min(hint, pages.length - 1); while (k > 0 && y < CS(k)) k--; while (y >= NS(k)) k++; hint = k; return k; };
   // se quita el empuje anterior y se restaura el margen superior propio del párrafo
   for (const b of blocks) if (b.dataset.push) { b.style.marginTop = b.dataset.mt0 || ''; delete b.dataset.push; delete b.dataset.mt0; }
   const tops = blocks.map((b) => b.offsetTop);
@@ -464,46 +489,52 @@ function paginate() {
   blocks.forEach((b, i) => {
     shiftAt[i] = shift;
     let top = tops[i] + shift;
-    let page = Math.floor(top / S);
+    let page = pageAtY(top);
     const fids = fnOrder.length ? fnsOf(b) : [];
-    const zoneEnd = page * S + H - (pageFnH[page] || 0) - extraFor(page, fids);
+    const zoneEnd = CS(page) + HH(page) - (pageFnH[page] || 0) - extraFor(page, fids);
     let add = 0;
+    if (b.classList.contains('sb')) {
+      // salto de sección: la siguiente sección empieza en página nueva (par o impar si se pide) o continua
+      pages.length = Math.min(pages.length, page + 1); hint = Math.min(hint, page); flowSec = secOf[i]; pageOf.push(page);
+      if (b.dataset.type !== 'cont') { forceNext = b.dataset.type === 'even' || b.dataset.type === 'odd' ? b.dataset.type : true; }
+      return;
+    }
     if (b.classList.contains('pb')) { pageOf.push(page); forceNext = true; return; }
     let overflow = false;
-    if (forceNext || (b.dataset.pbb && i > 0 && pageOf[i - 1] === page && !blocks[i - 1].classList.contains('pb'))) { add = (page + 1) * S - top; forceNext = false; }
-    else if (top >= zoneEnd - 0.5) { add = (page + 1) * S - top; overflow = true; }
-    else if (tblRows[i] && !(b.dataset.nosplit && hs[i] <= H)) {
+    if (forceNext || (b.dataset.pbb && i > 0 && pageOf[i - 1] === page && !blocks[i - 1].classList.contains('pb'))) { let np = page + 1; if ((forceNext === 'even' && (np + 1) % 2) || (forceNext === 'odd' && !((np + 1) % 2))) np += 1; add = CS(np) - top; forceNext = false; }
+    else if (top >= zoneEnd - 0.5) { add = NS(page) - top; overflow = true; }
+    else if (tblRows[i] && !(b.dataset.nosplit && hs[i] <= HH(page))) {
       // la tabla se parte por filas: se baja entera solo si no cabe ni su primera fila
       const R = tblRows[i]; const firstH = R.length ? R[0].h + (R[1] && [...R[0].r.children].every((c) => c.tagName === 'TH') ? R[1].h : 0) : hs[i];
-      if (top + firstH > zoneEnd && top > page * S + 1) { add = (page + 1) * S - top; overflow = true; }
+      if (top + firstH > zoneEnd && top > CS(page) + 1) { add = NS(page) - top; overflow = true; }
     }
-    else if (top + hs[i] > zoneEnd && hs[i] <= H && top > page * S + 1) { add = (page + 1) * S - top; overflow = true; }
+    else if (top + hs[i] > zoneEnd && hs[i] <= HH(page) && top > CS(page) + 1) { add = NS(page) - top; overflow = true; }
     // conservar con el siguiente: los párrafos marcados se van a la página nueva junto con este
     if (overflow && add > 0) {
       let j = i;
       while (j > 0 && blocks[j - 1].dataset.keepnext && pageOf[j - 1] === page && !blocks[j - 1].dataset.push && !blocks[j - 1].classList.contains('pb')) j--;
       const chainTop = tops[j] + shiftAt[j];
-      if (j < i && chainTop > Math.floor(chainTop / S) * S + 1 && (tops[i] + hs[i]) - tops[j] <= H) {
-        const pg = Math.floor(chainTop / S);
-        const addJ = (pg + 1) * S - chainTop;
+      if (j < i && chainTop > CS(pageAtY(chainTop)) + 1 && (tops[i] + hs[i]) - tops[j] <= HH(page)) {
+        const pg = pageAtY(chainTop);
+        const addJ = NS(pg) - chainTop;
         pushBlock(j, addJ);
         shift = shiftAt[j] + addJ;
         for (let k = j; k < i; k++) pageOf[k] = pg + 1;
-        top = tops[i] + shift; page = Math.floor(top / S); add = 0;
+        top = tops[i] + shift; page = pageAtY(top); add = 0;
       }
     }
     if (add > 0) {
       pushBlock(i, add);
-      shift += add; top += add; page = Math.floor(top / S);
+      shift += add; top += add; page = pageAtY(top);
     }
     if (tblRows[i] && tblRows[i].length > 1) {
       const R = tblRows[i]; let local = 0;
       const head = [...R[0].r.children].every((c) => c.tagName === 'TH') ? R[0] : null;
       const ncols = TB.grid(b).cols || 1;
       for (let k = 1; k < R.length; k++) {
-        const rt = top + R[k].top + local; const pg = Math.floor(rt / S); const ze = pg * S + H - (pageFnH[pg] || 0);
-        if (rt + R[k].h <= ze || rt <= pg * S + 1 || R[k].h > H) continue;
-        const gap = (pg + 1) * S - rt;
+        const rt = top + R[k].top + local; const pg = pageAtY(rt); const ze = CS(pg) + HH(pg) - (pageFnH[pg] || 0);
+        if (rt + R[k].h <= ze || rt <= CS(pg) + 1 || R[k].h > HH(pg)) continue;
+        const gap = NS(pg) - rt;
         const sp = document.createElement('tr'); sp.className = 'tpush'; sp.setAttribute('contenteditable', 'false'); sp.setAttribute('aria-hidden', 'true');
         sp.innerHTML = `<td colspan="${ncols}" style="height:${gap}px"></td>`;
         R[k].r.before(sp); local += gap;
@@ -516,28 +547,35 @@ function paginate() {
   });
   state.pageFns = pageFns;
   const lastBottom = blocks.length ? tops[blocks.length - 1] + shift + hs[blocks.length - 1] : 0;
-  let n = Math.max(1, Math.floor(Math.max(0, lastBottom - 1) / S) + 1, (pageOf[pageOf.length - 1] ?? 0) + 1);
+  let n = Math.max(1, pageAtY(Math.max(0, lastBottom - 1)) + 1, (pageOf[pageOf.length - 1] ?? 0) + 1);
   // notas al final: después del último párrafo; si no caben, en la página siguiente
   state.enPos = null;
   const enOrder = F.endnoteOrder();
   if (enOrder.length) {
     const eh = F.endnotesHeight(cw);
-    let start = lastBottom + 24; let pg = Math.floor(start / S);
-    if (start + eh > pg * S + H - (pageFnH[pg] || 0) && start > pg * S + 1) { pg += 1; start = pg * S; }
-    state.enPos = { page: pg, y: start - pg * S };
+    let start = lastBottom + 24; let pg = pageAtY(start);
+    if (start + eh > CS(pg) + HH(pg) - (pageFnH[pg] || 0) && start > CS(pg) + 1) { pg += 1; start = CS(pg); }
+    state.enPos = { page: pg, y: start - CS(pg) };
     n = Math.max(n, pg + 1);
   }
+  CS(n - 1);
   state.pages = n; state.pageOf = pageOf;
+  // geometría y numeración de cada página (encabezados, impresión, regla, Ir a…)
+  state.pageGeo = pages.slice(0, n).map((pg) => ({ ...secs[pg.sec].g, T: pg.T, left: (W - secs[pg.sec].g.w) / 2, sec: pg.sec }));
+  state.pageLabels = SC.pageLabels(secs, state.pageGeo.map((x) => x.sec));
+  state.pageSecHF = state.pageGeo.map((x) => { let k = x.sec; const o = {}; for (const kind of ['header', 'footer']) { let j = k; while (j > 0 && secs[j][kind] == null) j--; o[kind] = j > 0 ? secs[j][kind] : null; } return o; });
+  state.pagesW = W;
   if (editor.querySelector('.fld')) IN.updateFields();
   // hojas
   const sheets = $$('.sheet', pagesEl);
   for (let i = sheets.length; i < n; i++) pagesEl.insertBefore(h('div', { class: 'sheet' }), editor);
   $$('.sheet', pagesEl).forEach((sh, i) => {
     if (i >= n) { sh.remove(); return; }
-    sh.style.top = `${i * S}px`; sh.style.width = `${W}px`; sh.style.height = `${Hp}px`;
+    const pg = state.pageGeo[i];
+    sh.style.top = `${pg.T}px`; sh.style.left = `${pg.left}px`; sh.style.width = `${pg.w}px`; sh.style.height = `${pg.h}px`;
     renderHeaderFooter(sh, i, n);
   });
-  pagesEl.style.height = `${n * S - p.gap}px`;
+  pagesEl.style.height = `${state.pageGeo[n - 1].T + state.pageGeo[n - 1].h}px`;
   editor.style.minHeight = `${H}px`;
   applyZoom();
   drawRuler();
@@ -550,12 +588,12 @@ function paginate() {
 
 function hfText(tpl, i, n) { return (tpl || '').replace(/\{pagina\}/gi, String(i + 1)).replace(/\{paginas\}/gi, String(n)); }
 function renderHeaderFooter(sh, i, n) {
-  const p = state.page;
+  const p = state.pageGeo?.[i] || state.page;
   sh.replaceChildren();
   const pad = { left: `${p.ml}px`, right: `${p.mr}px` };
   const hd = PG.hfNode('header', i, n, { ...pad, top: `${Math.max(12, p.mt / 2 - 10)}px` }); if (hd) sh.append(hd);
   const ft = PG.hfNode('footer', i, n, { ...pad, bottom: `${Math.max(12, p.mb / 2 - 10)}px` }); if (ft) sh.append(ft);
-  const pbd = PG.borderNode(); if (pbd) sh.append(pbd);
+  const pbd = PG.borderNode(p); if (pbd) sh.append(pbd);
   const pn = state.pageNumbers;
   if (state.pageColor) sh.style.background = state.pageColor; else sh.style.background = '';
   if (state.watermark?.text) sh.append(h('div', { class: 'wm', style: { color: state.watermark.color || '#C9CBD6' } }, state.watermark.text));
@@ -566,7 +604,7 @@ function renderHeaderFooter(sh, i, n) {
   }
   if (state.enPos && state.enPos.page === i) sh.append(F.endnotesEl({ left: `${p.ml}px`, width: `${p.w - p.ml - p.mr}px`, top: `${p.mt + state.enPos.y}px` }));
   if (pn && pn !== 'none') {
-    const label = tf('Página {0} de {1}', i + (state.firstPageNum || 1), n);
+    const label = tf('Página {0} de {1}', state.pageLabels?.[i] ?? i + (state.firstPageNum || 1), n);
     const style = pn.startsWith('header') ? { top: `${Math.max(12, p.mt / 2 - 10)}px` } : { bottom: `${Math.max(12, p.mb / 2 - 10)}px` };
     if (pn.endsWith('center')) Object.assign(style, { left: '0', right: '0', textAlign: 'center' });
     else Object.assign(style, { right: `${p.mr}px` });
@@ -585,10 +623,11 @@ function applyZoom() {
 }
 
 function drawRuler() {
-  const z = state.zoom / 100, p = state.page;
+  // la regla muestra la página de la sección donde está el cursor
+  const z = state.zoom / 100, p = SC.sectionGeom(SC.currentSectionIndex());
   const W = p.w * z;
   const rect = pagesEl.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
-  const left = rect.left - sr.left + scroller.scrollLeft;
+  const left = rect.left - sr.left + scroller.scrollLeft + ((state.pagesW || p.w) - p.w) / 2 * z;
   ruler.replaceChildren();
   const track = h('div', { class: 'track', style: { left: `${left}px`, width: `${W}px` } },
     h('div', { class: 'm', style: { left: 0, width: `${p.ml * z}px` } }), h('div', { class: 'm', style: { right: 0, width: `${p.mr * z}px` } }));
@@ -599,7 +638,7 @@ function drawRuler() {
     if (c % 1 === 0 && c > 0) ruler.append(h('div', { class: 'lab', style: { left: `${x}px` } }, String(c)));
     else ruler.append(h('div', { class: 'tick', style: { left: `${x}px`, height: c % 1 ? '4px' : '7px' } }));
   }
-  F.drawIndentMarkers(left + p.ml * z, z, p.w - p.ml - p.mr);
+  F.drawIndentMarkers(left + p.ml * z, z, p.w - p.ml - p.mr, p);
   F.drawTabMarkers(left + p.ml * z, z, p.w - p.ml - p.mr);
 }
 
@@ -615,8 +654,8 @@ function updateCounts() {
 }
 function updateStatusPage() {
   if (!statusPages) return;
-  const S = pageDims().S * (state.zoom / 100);
-  const cur = Math.min(state.pages, Math.floor((scroller.scrollTop + scroller.clientHeight / 3) / S) + 1);
+  const y = (scroller.scrollTop + scroller.clientHeight / 3) / (state.zoom / 100);
+  const cur = Math.min(state.pages, state.pageGeo ? Math.max(0, state.pageGeo.findLastIndex((g) => g.T <= y)) + 1 : 1);
   statusPages.textContent = `Página ${cur} de ${state.pages}`;
 }
 
@@ -902,19 +941,9 @@ function openFind(replace = false, initial = '') {
 function closeFind() { if (findbar) findbar.hidden = true; CSS.highlights?.clear(); editor.focus(); }
 
 // ------------------------------------------------------------------ página, encabezado y pie
-async function pageSetup() {
-  const p = state.page;
-  const v = await form('Configurar página', [
-    { name: 'size', label: 'Tamaño del papel', type: 'select', value: p.size, options: Object.entries(PAGE_SIZES).map(([k, s]) => [k, s.name]) },
-    { name: 'orient', label: 'Orientación', type: 'select', value: p.landscape ? 'h' : 'v', options: [['v', 'Vertical'], ['h', 'Horizontal']] },
-    { name: 'mt', label: 'Margen superior (cm)', type: 'number', step: 0.1, value: (p.mt / CM).toFixed(1) },
-    { name: 'mb', label: 'Margen inferior (cm)', type: 'number', step: 0.1, value: (p.mb / CM).toFixed(1) },
-    { name: 'ml', label: 'Margen izquierdo (cm)', type: 'number', step: 0.1, value: (p.ml / CM).toFixed(1) },
-    { name: 'mr', label: 'Margen derecho (cm)', type: 'number', step: 0.1, value: (p.mr / CM).toFixed(1) },
-  ], 'Aplicar');
-  if (!v) return;
-  setPage({ size: v.size, landscape: v.orient === 'h', mt: v.mt * CM, mb: v.mb * CM, ml: v.ml * CM, mr: v.mr * CM });
-}
+// sección donde estaba el cursor antes de usar la cinta
+function curSec() { return savedRange && editor.contains(savedRange.startContainer) ? SC.sectionIndexOf(savedRange.startContainer) : SC.currentSectionIndex(); }
+async function pageSetup() { restoreSelection(); return SC.pageSetupDialog(); }
 function setPage(o) {
   const p = state.page;
   Object.assign(p, o);
@@ -954,11 +983,15 @@ async function watermarkDialog() {
 let pageStyleEl = null;
 function buildPrint() {
   paginate();
-  const p = state.page, root = $('#printRoot');
+  const root = $('#printRoot');
   root.replaceChildren();
   const n = state.pages;
+  // cada página con el tamaño y los márgenes de su sección (páginas con nombre para el PDF)
+  const sizes = new Map();
   const pages = Array.from({ length: n }, (_, i) => {
-    const pg = h('div', { class: 'ppage', style: { width: `${p.w}px`, height: `${p.h}px` } });
+    const p = state.pageGeo?.[i] || state.page;
+    const key = `${Math.round(p.w)}x${Math.round(p.h)}`; if (!sizes.has(key)) sizes.set(key, `pg${sizes.size}`);
+    const pg = h('div', { class: 'ppage', style: { width: `${p.w}px`, height: `${p.h}px`, page: sizes.get(key) } });
     const sheet = h('div', { class: 'sheet', style: { position: 'absolute', inset: '0', boxShadow: 'none' } });
     renderHeaderFooter(sheet, i, n);
     const content = h('div', { class: 'pcontent doc', style: { left: `${p.ml}px`, top: `${p.mt}px`, width: `${p.w - p.ml - p.mr}px` } });
@@ -970,26 +1003,30 @@ function buildPrint() {
     const c = b.cloneNode(true);
     c.style.marginTop = '';
     delete c.dataset.push;
+    if (c.dataset.sx) { delete c.dataset.sx; c.style.removeProperty('--sx'); c.style.removeProperty('--sw'); }
     c.querySelectorAll('img.sel').forEach((x) => x.classList.remove('sel'));
     const target = pages[Math.min(n - 1, state.pageOf[i] ?? 0)];
     target.append(c);
   });
   pageStyleEl?.remove();
-  pageStyleEl = h('style', {}, `@page { size: ${p.w / 96}in ${p.h / 96}in; margin: 0; }`);
+  const p0 = state.pageGeo?.[0] || state.page;
+  pageStyleEl = h('style', {}, `@page { size: ${p0.w / 96}in ${p0.h / 96}in; margin: 0; }\n${[...sizes].map(([k, nm]) => { const [w, hh] = k.split('x').map(Number); return `@page ${nm} { size: ${w / 96}in ${hh / 96}in; margin: 0; }`; }).join('\n')}`);
   document.head.append(pageStyleEl);
 }
 
 // ------------------------------------------------------------------ adaptador del archivo
 function snapshotSettings() {
-  return { page: { ...state.page }, header: state.header, footer: state.footer, pageNumbers: state.pageNumbers, comments: state.comments, footnotes: state.footnotes, endnotes: state.endnotes, sources: state.sources, track: state.track, watermark: state.watermark, pageColor: state.pageColor, defTab: state.defTab || null, styles: state.styles || {}, chapnum: state.chapnum || null, headerFirst: state.headerFirst, footerFirst: state.footerFirst, headerEven: state.headerEven, footerEven: state.footerEven, hfFirst: !!state.hfFirst, hfOddEven: !!state.hfOddEven, hfStyle: state.hfStyle || null, firstPageNum: state.firstPageNum || 1, pageBorder: state.pageBorder || null, lineNum: state.lineNum || null, hyphenate: !!state.hyphenate };
+  return { page: { ...state.page }, header: state.header, footer: state.footer, pageNumbers: state.pageNumbers, comments: state.comments, footnotes: state.footnotes, endnotes: state.endnotes, sources: state.sources, track: state.track, watermark: state.watermark, pageColor: state.pageColor, defTab: state.defTab || null, styles: state.styles || {}, chapnum: state.chapnum || null, headerFirst: state.headerFirst, footerFirst: state.footerFirst, headerEven: state.headerEven, footerEven: state.footerEven, hfFirst: !!state.hfFirst, hfOddEven: !!state.hfOddEven, hfStyle: state.hfStyle || null, firstPageNum: state.firstPageNum || 1, pageNumFmt: state.pageNumFmt || null, protect: state.protect || null, pageBorder: state.pageBorder || null, lineNum: state.lineNum || null, hyphenate: !!state.hyphenate };
 }
 function setContent(html, settings) {
   editor.innerHTML = html || '<p><br></p>';
   if (settings) {
     if (settings.page) Object.assign(state.page, settings.page);
-    ['header', 'footer', 'pageNumbers', 'comments', 'footnotes', 'endnotes', 'sources', 'track', 'watermark', 'pageColor', 'defTab', 'styles', 'chapnum', 'headerFirst', 'footerFirst', 'headerEven', 'footerEven', 'hfFirst', 'hfOddEven', 'hfStyle', 'firstPageNum', 'pageBorder', 'lineNum', 'hyphenate'].forEach((k) => { if (settings[k] !== undefined) state[k] = settings[k]; });
+    ['header', 'footer', 'pageNumbers', 'comments', 'footnotes', 'endnotes', 'sources', 'track', 'watermark', 'pageColor', 'defTab', 'styles', 'chapnum', 'headerFirst', 'footerFirst', 'headerEven', 'footerEven', 'hfFirst', 'hfOddEven', 'hfStyle', 'firstPageNum', 'pageNumFmt', 'pageBorder', 'lineNum', 'hyphenate'].forEach((k) => { if (settings[k] !== undefined) state[k] = settings[k]; });
     editor.classList.toggle('tracking', !!state.track);
+    if ('protect' in settings) state.protect = settings.protect || null;
   }
+  CC.renderAll();
   ES.render();
   selectImage(null);
   editor.querySelectorAll('img').forEach((img) => img.addEventListener('load', schedulePaginate, { once: true }));
@@ -1018,7 +1055,7 @@ const adapter = {
   async newDoc(tplId) {
     const t = TEMPLATES.find((x) => x.id === tplId) || TEMPLATES[0];
     state.page = { size: 'carta', w: 816, h: 1056, mt: 2.5 * CM, mb: 2.5 * CM, ml: 3 * CM, mr: 3 * CM, landscape: false, gap: 24 };
-    state.header = ''; state.footer = ''; state.defTab = null; state.styles = {}; state.chapnum = null; Object.assign(state, { headerFirst: '', footerFirst: '', headerEven: undefined, footerEven: undefined, hfFirst: false, hfOddEven: false, hfStyle: null, firstPageNum: 1, pageBorder: null, lineNum: null, hyphenate: false }); state.pageNumbers = tplId === 'reporte' ? 'footer-center' : 'none';
+    state.header = ''; state.footer = ''; state.defTab = null; state.styles = {}; state.chapnum = null; Object.assign(state, { protect: null, headerFirst: '', footerFirst: '', headerEven: undefined, footerEven: undefined, hfFirst: false, hfOddEven: false, hfStyle: null, firstPageNum: 1, pageNumFmt: undefined, pageBorder: null, lineNum: null, hyphenate: false }); state.pageNumbers = tplId === 'reporte' ? 'footer-center' : 'none';
     Object.assign(state, { comments: [], footnotes: {}, endnotes: {}, sources: [], track: false, watermark: null, pageColor: null, merge: null });
     editor.classList.remove('tracking');
     setContent(localizeHtml(t.html()));
@@ -1027,19 +1064,19 @@ const adapter = {
     if (first && t.blank) { const r = document.createRange(); r.setStart(first, 0); r.collapse(true); document.getSelection().removeAllRanges(); document.getSelection().addRange(r); }
   },
   async load(f) {
-    state.styles = {}; state.chapnum = null; // estilos del documento anterior
+    state.styles = {}; state.chapnum = null; state.protect = null; // estilos y protección del documento anterior
     const text = () => new TextDecoder('utf-8').decode(f.bytes);
     if (f.ext === 'docx') {
       const r = await docxToHtml(f.bytes);
       state.header = r.header || ''; state.footer = r.footer || ''; state.pageNumbers = 'none'; state.defTab = r.defTab || null; state.styles = r.styles || {}; state.chapnum = r.chapnum || null;
-      Object.assign(state, { headerFirst: r.headerFirst ?? '', footerFirst: r.footerFirst ?? '', headerEven: r.headerEven, footerEven: r.footerEven, hfFirst: !!r.hfFirst, hfOddEven: !!r.hfOddEven, hfStyle: null, firstPageNum: r.firstPageNum || 1, pageBorder: r.pageBorder || null, lineNum: r.lineNum || null, hyphenate: /\u00AD/.test(r.html || '') });
-      Object.assign(state, { comments: r.comments || [], footnotes: r.footnotes || {}, endnotes: r.endnotes || {}, sources: r.sources || [], track: false, watermark: null, pageColor: null, merge: null });
+      Object.assign(state, { headerFirst: r.headerFirst ?? '', footerFirst: r.footerFirst ?? '', headerEven: r.headerEven, footerEven: r.footerEven, hfFirst: !!r.hfFirst, hfOddEven: !!r.hfOddEven, hfStyle: null, firstPageNum: r.firstPageNum || 1, pageNumFmt: r.pageNumFmt || undefined, pageBorder: r.pageBorder || null, lineNum: r.lineNum || null, hyphenate: /\u00AD/.test(r.html || '') });
+      Object.assign(state, { comments: r.comments || [], footnotes: r.footnotes || {}, endnotes: r.endnotes || {}, sources: r.sources || [], track: false, watermark: null, pageColor: null, merge: null, protect: r.protect || null });
       setContent(r.html, r.page ? { page: { ...state.page, ...r.page, size: matchSize(r.page) } } : null);
       return { warnings: r.warnings, props: await readCoreProps(f.bytes) };
     }
     if (f.ext === 'odt') {
       const r = await odtToHtml(f.bytes);
-      Object.assign(state, { styles: r.styles || {}, chapnum: r.chapnum || null, defTab: r.defTab || null, header: r.header || '', footer: r.footer || '', pageNumbers: 'none', comments: r.comments || [], footnotes: r.footnotes || {}, endnotes: r.endnotes || {}, sources: r.sources || [], track: false, watermark: null, pageColor: null, merge: null });
+      Object.assign(state, { styles: r.styles || {}, chapnum: r.chapnum || null, defTab: r.defTab || null, header: r.header || '', footer: r.footer || '', pageNumbers: 'none', comments: r.comments || [], footnotes: r.footnotes || {}, endnotes: r.endnotes || {}, sources: r.sources || [], track: false, watermark: null, pageColor: null, merge: null, protect: r.protect || null });
       setContent(r.html, r.page ? { page: { ...state.page, ...r.page, size: matchSize(r.page) } } : null);
       return { props: r.props };
     }
@@ -1056,7 +1093,7 @@ const adapter = {
     }
     if (f.ext === 'rtf') {
       const r = rtfToHtml(f.bytes);
-      Object.assign(state, { header: r.header || '', footer: r.footer || '', headerFirst: r.headerFirst || '', footerFirst: r.footerFirst || '', hfFirst: !!r.hfFirst, hfOddEven: false, headerEven: undefined, footerEven: undefined, hfStyle: null, firstPageNum: r.firstPageNum || 1, pageBorder: null, lineNum: null, hyphenate: false, pageNumbers: 'none', defTab: null, comments: [], footnotes: r.footnotes || {}, endnotes: r.endnotes || {}, sources: [], track: false, watermark: null, pageColor: null, merge: null });
+      Object.assign(state, { header: r.header || '', footer: r.footer || '', headerFirst: r.headerFirst || '', footerFirst: r.footerFirst || '', hfFirst: !!r.hfFirst, hfOddEven: false, headerEven: undefined, footerEven: undefined, hfStyle: null, firstPageNum: r.firstPageNum || 1, pageNumFmt: r.pageNumFmt || undefined, pageBorder: null, lineNum: null, hyphenate: false, pageNumbers: 'none', defTab: null, comments: [], footnotes: r.footnotes || {}, endnotes: r.endnotes || {}, sources: [], track: false, watermark: null, pageColor: null, merge: null, protect: r.protect || null });
       setContent(r.html, r.page?.w ? { page: { ...state.page, ...r.page, size: matchSize({ ...state.page, ...r.page }) } } : null);
       return { props: r.props };
     }
@@ -1114,6 +1151,7 @@ function matchSize(pg) {
 function exportHtml() {
   const clone = editor.cloneNode(true);
   clone.querySelectorAll('[data-push]').forEach((b) => { b.style.marginTop = ''; b.removeAttribute('data-push'); });
+  clone.querySelectorAll('[data-sx]').forEach((b) => { b.removeAttribute('data-sx'); b.style.removeProperty('--sx'); b.style.removeProperty('--sw'); });
   clone.querySelectorAll('.sel').forEach((b) => b.classList.remove('sel'));
   const css = [...document.styleSheets].flatMap((ss) => { try { return [...ss.cssRules].map((r) => r.cssText).filter((t) => t.startsWith('.doc')); } catch { return []; } }).join('\n');
   const title = esc(shell.doc.name.replace(/\.[^.]+$/, ''));
@@ -1122,6 +1160,7 @@ function exportHtml() {
 
 // ------------------------------------------------------------------ comandos
 async function onCommand(cmd, arg) {
+  if (!CC.allows(cmd)) return;
   switch (cmd) {
     case 'undo': return exec('undo');
     case 'redo': return exec('redo');
@@ -1180,7 +1219,14 @@ async function onCommand(cmd, arg) {
     case 'lineNum': return PG.lineNumDialog();
     case 'headerFooter': return headerFooter();
     case 'pageSetup': return pageSetup();
-    case 'orientation': return setPage({ landscape: !state.page.landscape });
+    case 'orientation': { const i = curSec(); return SC.setSectionPage(i, { landscape: !SC.sectionGeom(i).landscape }); }
+    case 'ccInsert': return CC.insertControl(arg || 'rich');
+    case 'ccRich': case 'ccText': case 'ccCheck': case 'ccCombo': case 'ccDrop': case 'ccDate': return CC.insertControl(cmd.slice(2).toLowerCase());
+    case 'ccProps': return CC.propertiesDialog();
+    case 'ccDesign': return CC.toggleDesign();
+    case 'protect': return CC.togglePane();
+    case 'sectionBreak': return SC.insertBreak(arg || 'next');
+    case 'sectionProps': return SC.sectionDialog();
     case 'find': return openFind(false);
     case 'findText': return openFind(false, arg);
     case 'replace': return openFind(true);
@@ -1316,8 +1362,9 @@ function styleGallery() {
   return galleryEl;
 }
 const lineMenu = () => ['1.0', '1.15', '1.5', '2.0', '2.5', '3.0'].map((v) => ({ label: v, run: () => setLineHeight(v) }));
-const marginMenu = () => MARGIN_PRESETS.map(([l, m]) => ({ label: l, run: () => setPage({ mt: m.mt * CM, mb: m.mb * CM, ml: m.ml * CM, mr: m.mr * CM }) })).concat(['-', { label: 'Márgenes personalizados…', run: pageSetup }]);
-const sizeMenu = () => Object.entries(PAGE_SIZES).map(([k, s]) => ({ label: s.name, run: () => setPage({ size: k }) }));
+const secPage = (o) => SC.setSectionPage(curSec(), o);
+const marginMenu = () => MARGIN_PRESETS.map(([l, m]) => ({ label: l, run: () => secPage({ mt: m.mt * CM, mb: m.mb * CM, ml: m.ml * CM, mr: m.mr * CM }) })).concat(['-', { label: 'Márgenes personalizados…', run: pageSetup }]);
+const sizeMenu = () => Object.entries(PAGE_SIZES).map(([k, s]) => ({ label: s.name, run: () => secPage({ size: k }) }));
 
 const TABS = [
   {
@@ -1352,7 +1399,7 @@ const TABS = [
   },
   {
     id: 'insert', label: 'Insertar', groups: [
-      { label: 'Páginas', items: [{ cmd: 'cover', label: 'Portada', icon: 'coverPage', size: 'lg', menu: () => WD.coverMenu() }, { cmd: 'blankPage', label: 'Página en blanco', icon: 'blankPage', size: 'lg' }, { cmd: 'pageBreak', label: 'Salto de página', icon: 'pageBreak', size: 'lg', kbd: 'Ctrl+Enter', split: () => [{ label: 'Salto de página', kbd: 'Ctrl+Enter', run: () => onCommand('pageBreak') }, { label: 'Salto de columna', kbd: 'Ctrl+Mayús+Enter', run: () => onCommand('columnBreak') }] }] },
+      { label: 'Páginas', items: [{ cmd: 'cover', label: 'Portada', icon: 'coverPage', size: 'lg', menu: () => WD.coverMenu() }, { cmd: 'blankPage', label: 'Página en blanco', icon: 'blankPage', size: 'lg' }, { cmd: 'pageBreak', label: 'Salto de página', icon: 'pageBreak', size: 'lg', kbd: 'Ctrl+Enter', split: () => { saveSelection(); return SC.breakMenu(() => onCommand('pageBreak'), () => onCommand('columnBreak')); } }] },
       { label: 'Tablas', items: [{ cmd: 'insertTable', label: 'Tabla', icon: 'table', size: 'lg' }, { cmd: 'textToTable', label: 'Texto en tabla…', icon: 'textTable', size: 'lg' }] },
       { label: 'Ilustraciones', items: [{ cmd: 'insertImage', label: 'Imagen', icon: 'image', size: 'lg' }, { cmd: 'shapes', label: 'Formas', icon: 'star', size: 'lg', menu: () => F.shapeMenu() }, { cmd: 'smartart', label: 'SmartArt', icon: 'layout', size: 'lg' }] },
       { label: 'Texto', items: [{ cmd: 'textbox', label: 'Cuadro de texto', icon: 'textbox', size: 'lg' }, { cmd: 'quickParts', label: 'Elementos rápidos', icon: 'quickParts', size: 'lg', menu: () => { saveSelection(); return WD.quickPartsMenu(); } }, { cmd: 'dropCap', label: 'Letra capital', icon: 'dropCap', size: 'lg', split: () => { saveSelection(); return WD.dropCapMenu(); } }] },
@@ -1369,6 +1416,8 @@ const TABS = [
         { cmd: 'orientation', label: 'Orientación', icon: 'orientation', size: 'lg' },
         { cmd: 'size', label: 'Tamaño', icon: 'pageSetup', size: 'lg', menu: sizeMenu },
         { cmd: 'columns', label: 'Columnas', icon: 'columns', size: 'lg', menu: () => [{ label: 'Una columna', run: () => F.setColumns(1) }, { label: 'Dos columnas', run: () => F.setColumns(2) }, { label: 'Tres columnas', run: () => F.setColumns(3) }, '-', { label: 'Se aplica a los párrafos seleccionados', run: () => {} }] },
+        { cmd: 'sectionBreak', label: 'Saltos', icon: 'pageBreak', size: 'lg', menu: () => { saveSelection(); return SC.breakMenu(() => onCommand('pageBreak'), () => onCommand('columnBreak')); } },
+        { cmd: 'sectionProps', label: 'Sección…', icon: 'pageNum', size: 'lg' },
         { cmd: 'pageSetup', label: 'Más opciones', icon: 'pageSetup', size: 'lg' },
       ] },
       { label: 'Párrafo', items: [{ stack: [{ cmd: 'indent', label: 'Aumentar sangría', icon: 'indent', showLabel: true }, { cmd: 'outdent', label: 'Disminuir sangría', icon: 'outdent', showLabel: true }, { cmd: 'lineSpacing', label: 'Interlineado', icon: 'lineSpacing', showLabel: true, menu: lineMenu }] }] },
@@ -1408,7 +1457,18 @@ const TABS = [
       { label: 'Comentarios', items: [{ cmd: 'comment', label: 'Nuevo comentario', icon: 'comment', size: 'lg' }, { cmd: 'showComments', label: 'Mostrar comentarios', icon: 'notes', size: 'lg' }] },
       { label: 'Seguimiento', items: [{ cmd: 'track', label: 'Control de cambios', icon: 'replace', size: 'lg' }, { cmd: 'showChanges', label: 'Panel de revisiones', icon: 'words', size: 'lg' }] },
       { label: 'Comparar', items: [{ cmd: 'compare', label: 'Comparar', icon: 'columns', size: 'lg' }] },
+      { label: 'Proteger', items: [{ cmd: 'protect', label: 'Restringir edición', icon: 'lock', size: 'lg' }] },
       { label: 'Cambios', items: [{ stack: [{ cmd: 'revAccept', label: 'Aceptar', icon: 'check', showLabel: true, menu: null }, { cmd: 'revReject', label: 'Rechazar', icon: 'close', showLabel: true }, { cmd: 'revAcceptAll', label: 'Aceptar todos', icon: 'check', showLabel: true }] }, { stack: [{ cmd: 'revPrev', label: 'Anterior', icon: 'undo', showLabel: true }, { cmd: 'revNext', label: 'Siguiente', icon: 'redo', showLabel: true }, { cmd: 'revRejectAll', label: 'Rechazar todos', icon: 'trash', showLabel: true }] }] },
+    ],
+  },
+  {
+    id: 'developer', label: 'Programador', groups: [
+      { label: 'Controles', items: [
+        { stack: [{ cmd: 'ccRich', label: 'Texto enriquecido', icon: 'ccRich', showLabel: true }, { cmd: 'ccText', label: 'Texto sin formato', icon: 'ccText', showLabel: true }, { cmd: 'ccCheck', label: 'Casilla', icon: 'ccCheck', showLabel: true }] },
+        { stack: [{ cmd: 'ccCombo', label: 'Cuadro combinado', icon: 'ccCombo', showLabel: true }, { cmd: 'ccDrop', label: 'Lista desplegable', icon: 'ccCombo', showLabel: true }, { cmd: 'ccDate', label: 'Selector de fecha', icon: 'ccDate', showLabel: true }] },
+        { stack: [{ cmd: 'ccDesign', label: 'Modo diseño', icon: 'ccDesign', showLabel: true }, { cmd: 'ccProps', label: 'Propiedades', icon: 'settings', showLabel: true }] },
+      ] },
+      { label: 'Proteger', items: [{ cmd: 'protect', label: 'Restringir edición', icon: 'lock', size: 'lg' }] },
     ],
   },
   {
@@ -1487,7 +1547,7 @@ onSystemFonts((added) => { addFontOptions(shell.ribbon.controls.get('fontName'),
 
 F.initFeatures({
   renderStylesPane: () => ES.renderPane(),
-  editor, state, shell, scroller, ruler, pagesEl, schedulePaginate, paginate, insertHTMLAtCursor, restoreSelection, saveSelection, selectedBlocks, currentBlock, applySpanStyle, setPage: (o) => setPage(o),
+  editor, state, shell, scroller, ruler, pagesEl, schedulePaginate, paginate, insertHTMLAtCursor, restoreSelection, saveSelection, selectedBlocks, currentBlock, applySpanStyle, setPage: (o) => SC.setSectionPage(SC.currentSectionIndex(), o),
   setContent: (html) => setContent(html), toDocx: (el) => htmlToDocx(el, { ...snapshotSettings(), ...shell.docProps() }),
 });
 ES.init({ editor, state, shell, selectedBlocks, currentBlock, restoreSelection, saveSelection, schedulePaginate, setBlockStyle, applySpanStyles, FONTS, reflectState, fixLists, listCmd, renderSide: () => F.renderSide(), onChange: () => fillGallery() });
@@ -1497,6 +1557,8 @@ HT.init({ editor, state, shell, saveSelection, restoreSelection, schedulePaginat
 PG.init({ state, editor, get pagesEl() { return pagesEl; }, shell, schedulePaginate });
 AR.init({ state, editor, shell, settings: () => snapshotSettings() });
 IN.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, currentBlock, schedulePaginate });
+CC.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, schedulePaginate, setTrack: (on) => F.setTrack(on) });
+SC.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, currentBlock, schedulePaginate, setPage: (o) => setPage(o), PAGE_SIZES });
 WD.init({ editor, state, shell, scroller, insertHTMLAtCursor, restoreSelection, saveSelection, currentBlock, schedulePaginate, selectImage, onCommand: (c, a) => onCommand(c, a), pageDims: () => pageDims() });
 IM.init({ editor, shell, schedulePaginate, selImg: () => selImg, selectImage, positionImgBox, contentWidth: () => pageDims().cw, zoom: () => state.zoom / 100 });
 TB.init({ editor, shell, currentBlock, restoreSelection, saveSelection, schedulePaginate, selectedBlocks, layoutTabs: () => F.layoutTabs?.() });
@@ -1518,4 +1580,4 @@ schedulePaginate();
 shell.start();
 
 // Para pruebas automáticas
-window.__escribiente = { IM, WD, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };
+window.__escribiente = { IM, WD, SC, CC, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };

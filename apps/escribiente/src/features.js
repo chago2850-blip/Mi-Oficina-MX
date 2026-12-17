@@ -568,8 +568,8 @@ function dragOn(m, onMove, onUp) {
     addEventListener('mousemove', move); addEventListener('mouseup', up);
   });
 }
-export function drawIndentMarkers(left, z, cw) {
-  const p = C.state.page;
+export function drawIndentMarkers(left, z, cw, geo) {
+  const p = geo || C.state.page;
   // márgenes de la página
   const pageLeft = left - p.ml * z;
   const margin = (side) => {

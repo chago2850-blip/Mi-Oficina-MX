@@ -4,6 +4,8 @@ import { t } from '../../shared/i18n.js';
 import { collectMeta, applyMeta, META_ODT } from './meta.js';
 import { LIST_PRESETS, CHAPTER_PRESETS, BUILTIN, BUILTIN_CHAR } from './estilos.js';
 import { dataOf, bakeForExport } from './imagen.js';
+import { sections } from './seccion.js';
+import { dateFmtToLo } from './controles.js';
 
 const NS = {
   office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0', style: 'urn:oasis:names:tc:opendocument:xmlns:style:1.0',
@@ -11,6 +13,7 @@ const NS = {
   draw: 'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0', fo: 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0',
   xlink: 'http://www.w3.org/1999/xlink', dc: 'http://purl.org/dc/elements/1.1/', meta: 'urn:oasis:names:tc:opendocument:xmlns:meta:1.0',
   svg: 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0', number: 'urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0',
+  loext: 'urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0',
 };
 // formato de fecha/hora estilo Java (dd/MM/yyyy) → number:date-style / number:time-style de ODF
 export function dateStyleXml(fmt, name, time = false) {
@@ -194,6 +197,22 @@ export async function htmlToOdt(editorEl, settings) {
       if (tag === 'BR') { out += '<text:line-break/>'; continue; }
       if (tag === 'DEL') continue; // se guardan los cambios ya aceptados
       if (tag === 'IMG') { out += await image(n); continue; }
+      // control de contenido → loext:content-control (como lo guarda LibreOffice)
+      if (n.classList?.contains('cc') && n.dataset.cc) {
+        const d = n.dataset; const at = [];
+        if (d.title) at.push(`loext:alias="${x(d.title)}"`); if (d.tag) at.push(`loext:tag="${x(d.tag)}"`);
+        if (d.empty) at.push('loext:showing-place-holder="true"');
+        const lk = { sdt: 'sdtLocked', content: 'contentLocked', both: 'sdtContentLocked' }[d.lock]; if (lk) at.push(`loext:lock="${lk}"`);
+        let its = []; try { its = JSON.parse(d.items || '[]'); } catch { /* */ }
+        let kids = '';
+        if (d.cc === 'check') at.push('loext:checkbox="true"', `loext:checked="${d.checked === '1'}"`, 'loext:checked-state="☒"', 'loext:unchecked-state="☐"');
+        else if (d.cc === 'drop' || d.cc === 'combo') { at.push(d.cc === 'drop' ? 'loext:dropdown="true"' : 'loext:combobox="true"'); kids = its.map(([a, v]) => `<loext:list-item loext:display-text="${x(a)}" loext:value="${x(v)}"/>`).join(''); }
+        else if (d.cc === 'date') { at.push('loext:date="true"', `loext:date-format="${x(dateFmtToLo(d.fmt))}"`, 'loext:date-language="es-MX"'); if (d.date) at.push(`loext:current-date="${d.date}T00:00:00Z"`); }
+        else if (d.cc === 'text') at.push('loext:plain-text="true"');
+        const body = d.cc === 'check' ? x(d.checked === '1' ? '☒' : '☐') : await inline(n, f);
+        out += `<loext:content-control ${at.join(' ')}>${kids}${body}</loext:content-control>`;
+        continue;
+      }
       if (n.classList?.contains('eq')) {
         // Ecuación: objeto de fórmula ODF incrustado (MathML)
         const m = n.querySelector('math'); if (!m) continue;
@@ -349,8 +368,42 @@ export async function htmlToOdt(editorEl, settings) {
     const base = el.dataset?.style && settings.styles?.[el.dataset.style] ? odfName(el.dataset.style) : el.classList?.contains('title') ? 'Title' : el.classList?.contains('subtitle') ? 'Subtitle' : el.classList?.contains('caption') ? 'Caption' : tag === 'BLOCKQUOTE' ? 'Quotations' : 'Standard';
     return `<text:p text:style-name="${paraStyle(el, base)}">${await inline(el)}</text:p>`;
   };
+  // Saltos de sección: cada sección que empieza en página nueva usa su propio estilo de página (master
+  // page) con su tamaño, márgenes, formato de número y encabezado/pie; el primer párrafo de la sección
+  // lleva ese estilo de página (y el número inicial). Una sección continua es una sección de texto.
+  const secs = sections(editorEl, pg, settings);
+  const masterName = (k, s) => `Seccion${k}${s.type === 'even' ? '-par' : s.type === 'odd' ? '-impar' : ''}`;
+  let secP = 0; const secCache = new Map();
+  const masterStyle = (X, m) => {
+    const key = `${X}|${m.name}|${m.pnum ?? ''}`; if (secCache.has(key)) return secCache.get(key);
+    const name = `SecP${++secP}`; secCache.set(key, name);
+    const pn = ` style:page-number="${m.pnum != null ? m.pnum : 'auto'}"`;
+    const src = styleXml.find((q) => q.startsWith(`<style:style style:name="${X}" `));
+    if (src) { let c = src.replace(`style:name="${X}"`, `style:name="${name}" style:master-page-name="${x(m.name)}"`); c = c.includes('<style:paragraph-properties') ? c.replace('<style:paragraph-properties', `<style:paragraph-properties${pn}`) : c.replace(/(<style:style[^>]*>)/, `$1<style:paragraph-properties${pn}/>`); styleXml.push(c); }
+    else styleXml.push(`<style:style style:name="${name}" style:family="paragraph" style:parent-style-name="${X}" style:master-page-name="${x(m.name)}"><style:paragraph-properties${pn}/></style:style>`);
+    return name;
+  };
+  const withMaster = (xml, m) => {
+    const r = /^(\s*<text:(?:p|h) text:style-name=")([^"]+)"/.exec(xml);
+    if (r) return xml.replace(r[0], `${r[1]}${masterStyle(r[2], m)}"`);
+    return `<text:p text:style-name="${masterStyle('Standard', m)}"/>${xml}`;
+  };
   let body = '';
-  for (const el of editorEl.children) body += await block(el);
+  let pendingMaster = (settings.firstPageNum || 1) !== 1 ? { name: 'Standard', pnum: settings.firstPageNum } : null; let openCont = false; let si = 0;
+  for (const el of editorEl.children) {
+    if (el.classList?.contains('sb')) {
+      const s = secs[++si]; if (!s) continue;
+      if (openCont) { body += '</text:section>'; openCont = false; }
+      if (s.type === 'cont') { pendingMaster = null; body += `<text:section text:name="${x(`SeccionContinua${si}${s.start != null ? ` inicio=${s.start}` : ''} formato=${s.fmt || 'decimal'}`)}">`; openCont = true; }
+      else pendingMaster = { name: masterName(si, s), pnum: s.start };
+      continue;
+    }
+    let xml = await block(el);
+    if (pendingMaster) { xml = withMaster(xml, pendingMaster); pendingMaster = null; }
+    body += xml;
+  }
+  if (pendingMaster) body += withMaster('<text:p text:style-name="Standard"/>', pendingMaster);
+  if (openCont) body += '</text:section>';
   const content = `<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content ${NSDECL} office:version="1.3"><office:automatic-styles>
 <style:style style:name="PBreak" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:break-after="page"/></style:style>
@@ -368,16 +421,28 @@ ${styleXml.join('\n')}
   const cw = pg.w - pg.ml - pg.mr; const hs = settings.hfStyle || {};
   const hfParaStyle = `<style:style style:name="MP1" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-bottom="0cm"${hs.align ? ` fo:text-align="${hs.align === 'center' ? 'center' : hs.align === 'right' ? 'end' : 'start'}"` : ''}><style:tab-stops><style:tab-stop style:position="${px2cm(cw / 2)}" style:type="center"/><style:tab-stop style:position="${px2cm(cw)}" style:type="right"/></style:tab-stops></style:paragraph-properties><style:text-properties fo:font-size="${hs.size || 10}pt"${hs.bold ? ' fo:font-weight="bold"' : ''}${hs.italic ? ' fo:font-style="italic"' : ''} fo:color="${hs.color || '#555555'}"/></style:style>`;
   const pnTail = settings.pageNumbers && settings.pageNumbers !== 'none' ? ` ${t('Página')} <text:page-number text:select-page="current"/>` : '';
-  const hfBlock = (kind) => {
-    const tail = kind === 'footer' && settings.pageNumbers?.startsWith('footer') ? pnTail : kind === 'header' && settings.pageNumbers?.startsWith('header') ? pnTail : '';
-    const main = settings[kind] || ''; if (!main && !tail && !settings[`${kind}First`] && !(settings.hfOddEven && settings[`${kind}Even`])) return '';
-    let o = `<style:${kind}>${hfOdt(main, tail)}</style:${kind}>`;
-    if (settings.hfOddEven) o += `<style:${kind}-left>${hfOdt(settings[`${kind}Even`] ?? main, tail)}</style:${kind}-left>`;
-    if (settings.hfFirst) o += `<style:${kind}-first>${hfOdt(settings[`${kind}First`] || '', '')}</style:${kind}-first>`;
-    return o;
-  };
   const pb = settings.pageBorder; const bw = { double: 3 }[pb?.style] || 1;
   const pageBorderAttrs = pb ? ` fo:border="${(pb.width * bw).toFixed(2)}pt ${pb.style === 'dashed' ? 'dashed' : pb.style === 'dotted' ? 'dotted' : pb.style === 'double' ? 'double' : 'solid'} ${pb.color}" fo:padding="${px2cm(pb.space ?? 18)}"${pb.shadow ? ' style:shadow="#808080 0.18cm 0.18cm"' : ''}` : '';
+  const hfBlock = (kind, main = settings[kind] || '', full = true) => {
+    const tail = kind === 'footer' && settings.pageNumbers?.startsWith('footer') ? pnTail : kind === 'header' && settings.pageNumbers?.startsWith('header') ? pnTail : '';
+    if (!main && !tail && !(full && settings[`${kind}First`]) && !(full && settings.hfOddEven && settings[`${kind}Even`])) return '';
+    let o = `<style:${kind}>${hfOdt(main, tail)}</style:${kind}>`;
+    if (full && settings.hfOddEven) o += `<style:${kind}-left>${hfOdt(settings[`${kind}Even`] ?? main, tail)}</style:${kind}-left>`;
+    if (full && settings.hfFirst) o += `<style:${kind}-first>${hfOdt(settings[`${kind}First`] || '', '')}</style:${kind}-first>`;
+    return o;
+  };
+  const ODF_NUM = { decimal: '1', lowerRoman: 'i', upperRoman: 'I', lowerLetter: 'a', upperLetter: 'A' };
+  const hfStyleXml = hs.line ? '<style:header-style><style:header-footer-properties fo:margin-bottom="0.2cm" fo:border-bottom="0.5pt solid #555555" fo:padding-bottom="0.05cm"/></style:header-style><style:footer-style><style:header-footer-properties fo:margin-top="0.2cm" fo:border-top="0.5pt solid #555555" fo:padding-top="0.05cm"/></style:footer-style>' : '';
+  const plXml = (name, q, fmt) => `<style:page-layout style:name="${name}"><style:page-layout-properties fo:page-width="${px2cm(q.w)}" fo:page-height="${px2cm(q.h)}" style:num-format="${ODF_NUM[fmt] || '1'}" style:print-orientation="${q.landscape ? 'landscape' : 'portrait'}" fo:margin-top="${px2cm(q.mt)}" fo:margin-bottom="${px2cm(q.mb)}" fo:margin-left="${px2cm(q.ml)}" fo:margin-right="${px2cm(q.mr)}"${settings.pageColor ? ` fo:background-color="${settings.pageColor}"` : ''}${pageBorderAttrs}/>${hfStyleXml}</style:page-layout>`;
+  // encabezado/pie efectivo de cada sección (en ODF no hay «vincular al anterior»: se copia)
+  let effH = settings.header || ''; let effF = settings.footer || ''; let secLayouts = ''; let secMasters = '';
+  secs.forEach((s, k) => {
+    if (k === 0) return;
+    if (s.header != null) effH = s.header; if (s.footer != null) effF = s.footer;
+    if (s.type === 'cont') return;
+    secLayouts += plXml(`PL${k + 1}`, s.g, s.fmt);
+    secMasters += `<style:master-page style:name="${x(masterName(k, s))}" style:page-layout-name="PL${k + 1}">${hfBlock('header', effH, false)}${hfBlock('footer', effF, false)}</style:master-page>`;
+  });
   const ln = settings.lineNum;
   const lineNumXml = ln?.on ? `<text:linenumbering-configuration text:number-lines="true" text:increment="${ln.every || 1}" text:offset="${px2cm(ln.dist ?? 18)}" style:num-format="1" text:number-position="left" text:restart-on-page="${ln.restart === 'page'}" text:count-empty-lines="${ln.blank !== false}"/>` : '';
   const heading = (n, size, color) => `<style:style style:name="Heading_20_${n}" style:display-name="Heading ${n}" style:family="paragraph" style:parent-style-name="Standard" style:next-style-name="Standard" style:default-outline-level="${n}"><style:paragraph-properties fo:margin-top="0.3cm" fo:margin-bottom="0.15cm" fo:keep-with-next="always"/><style:text-properties fo:font-size="${size}pt" fo:font-weight="bold" fo:color="${color}"/></style:style>`;
@@ -396,8 +461,8 @@ ${heading(1, 16, '#2F2496')}${heading(2, 13, '#3D30B5')}${heading(3, 12, '#3D30B
 <text:notes-configuration text:note-class="endnote" style:num-format="i" text:start-value="0"/>
 ${customStylesXml(settings, paraStyleProps, textProps, readFmt)}${outlineXml(settings.chapnum)}
 </office:styles>
-<office:automatic-styles><style:page-layout style:name="PL1"><style:page-layout-properties fo:page-width="${px2cm(pg.w)}" fo:page-height="${px2cm(pg.h)}" style:print-orientation="${pg.landscape ? 'landscape' : 'portrait'}" fo:margin-top="${px2cm(pg.mt)}" fo:margin-bottom="${px2cm(pg.mb)}" fo:margin-left="${px2cm(pg.ml)}" fo:margin-right="${px2cm(pg.mr)}"${settings.pageColor ? ` fo:background-color="${settings.pageColor}"` : ''}${pageBorderAttrs}/>${hs.line ? '<style:header-style><style:header-footer-properties fo:margin-bottom="0.2cm" fo:border-bottom="0.5pt solid #555555" fo:padding-bottom="0.05cm"/></style:header-style><style:footer-style><style:header-footer-properties fo:margin-top="0.2cm" fo:border-top="0.5pt solid #555555" fo:padding-top="0.05cm"/></style:footer-style>' : ''}</style:page-layout>${hfParaStyle}</office:automatic-styles>
-<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="PL1">${hfBlock('header')}${hfBlock('footer')}</style:master-page></office:master-styles></office:document-styles>`;
+<office:automatic-styles>${plXml('PL1', pg, settings.pageNumFmt)}${secLayouts}${hfParaStyle}</office:automatic-styles>
+<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="PL1">${hfBlock('header')}${hfBlock('footer')}</style:master-page>${secMasters}</office:master-styles></office:document-styles>`;
   const meta = `<?xml version="1.0" encoding="UTF-8"?><office:document-meta ${NSDECL} office:version="1.3"><office:meta><meta:generator>Escribiente · Mi Oficina MX</meta:generator><dc:title>${x(settings.title)}</dc:title><dc:creator>${x(settings.author)}</dc:creator><dc:subject>${x(settings.subject)}</dc:subject><meta:keyword>${x(settings.keywords)}</meta:keyword><dc:date>${new Date().toISOString()}</dc:date></office:meta></office:document-meta>`;
   zip.file('content.xml', content); zip.file('styles.xml', styles); zip.file('meta.xml', meta);
   zip.file('META-INF/manifest.xml', `<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>${pictures.map((p) => `<manifest:file-entry manifest:full-path="${p}" manifest:media-type="image/${p.split('.').pop().replace('jpg', 'jpeg').replace('svg', 'svg+xml')}"/>`).join('')}${formulas.map((d) => `<manifest:file-entry manifest:full-path="${d}/" manifest:version="1.3" manifest:media-type="application/vnd.oasis.opendocument.formula"/><manifest:file-entry manifest:full-path="${d}/content.xml" manifest:media-type="text/xml"/>`).join('')}</manifest:manifest>`);

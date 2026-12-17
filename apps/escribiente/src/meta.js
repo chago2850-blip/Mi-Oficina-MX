@@ -16,8 +16,11 @@ export function collectMeta(editorEl, settings) {
     cites: [...editorEl.querySelectorAll('.cite')].map((c) => ({ src: c.dataset.src, text: c.textContent })),
     eqs: [...editorEl.querySelectorAll('.eq')].map((e) => e.dataset.tex || ''),
     formulas: formulasMeta(editorEl),
+    protect: settings.protect || null,
+    // texto del marcador de posición de cada control (Word lo guarda en el glosario)
+    ccPh: [...editorEl.querySelectorAll('.cc')].map((c) => c.dataset.ph || null),
   };
-  const empty = !meta.reactions.length && !meta.smartart.length && !meta.sources.length && !meta.cites.length && !meta.eqs.some(Boolean) && !meta.formulas.length;
+  const empty = !meta.reactions.length && !meta.smartart.length && !meta.sources.length && !meta.cites.length && !meta.eqs.some(Boolean) && !meta.formulas.length && !meta.protect && !meta.ccPh.some(Boolean);
   return empty ? null : meta;
 }
 

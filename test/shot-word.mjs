@@ -26,4 +26,21 @@ try {
   await w.evaluate(() => window.__shell.command('a11y')); await wait(400);
   await w.click('#rtab-review').catch(() => {}); await wait(400);
   await w.screenshot({ path: path.join(out, '3-accesibilidad.png') });
+  await w.evaluate(() => window.__escribiente.WD.toggleA11y?.(false));
+  // fase 2: formulario con controles de contenido y panel Restringir edición
+  await w.evaluate(() => window.__escribiente.setContent('<h1>Solicitud de inscripción</h1><p id="f1">Nombre completo: </p><p id="f2">Fecha de nacimiento: </p><p id="f3">Estado: </p><p id="f4">Acepto el aviso de privacidad </p><p id="f5">Comentarios: </p>')); await wait(300);
+  await w.evaluate(() => { const E2 = window.__escribiente; const at = (id, ty) => { const el = document.getElementById(id); document.getElementById('editor').focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); E2.saveSelection(); return E2.CC.insertControl(ty); };
+    const a = at('f1', 'text'); a.dataset.title = 'Nombre'; a.textContent = 'María Fernanda Ruiz'; delete a.dataset.empty; const b = at('f2', 'date'); b.dataset.date = '1998-04-23'; b.dataset.fmt = "d 'de' MMMM 'de' yyyy"; E2.CC.render(b);
+    const c = at('f3', 'drop'); c.dataset.items = JSON.stringify([['Jalisco', 'JAL'], ['Nuevo León', 'NL']]); c.dataset.title = 'Estado'; at('f4', 'check'); at('f5', 'rich'); });
+  await w.click('#rtab-developer').catch(() => {}); await wait(300);
+  await w.evaluate(() => window.__shell.command('protect')); await wait(300);
+  await w.hover('#f1 .cc').catch(() => {}); await wait(200);
+  await w.screenshot({ path: path.join(out, '4-formulario.png') });
+  await w.evaluate(() => window.__escribiente.CC.togglePane(false));
+  // fase 2: salto de sección con página horizontal
+  await w.evaluate(() => window.__escribiente.setContent('<h1>Informe anual</h1><p id="s1">' + 'Texto de la primera sección. '.repeat(30) + '</p><p id="s2">Anexo con tabla ancha.</p>')); await wait(300);
+  await w.evaluate(() => { const E2 = window.__escribiente; const el = document.getElementById('s1'); document.getElementById('editor').focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); E2.saveSelection(); E2.SC.insertBreak('next'); E2.SC.setSectionPage(1, { landscape: true }); E2.state.pageNumbers = 'footer-center'; E2.paginate(); });
+  await w.click('#rtab-layout').catch(() => {}); await wait(300);
+  await w.evaluate(() => window.__shell.command('zoomPage')).catch(() => {}); await wait(500);
+  await w.screenshot({ path: path.join(out, '5-secciones.png') });
 } finally { await app.close(); }
