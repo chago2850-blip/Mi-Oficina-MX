@@ -1,5 +1,5 @@
 // Puente seguro entre la interfaz de Escribiente / Calcula Datos / Impresiona y el sistema.
-const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('oficina', {
   openDialog: (opts) => ipcRenderer.invoke('of:open-dialog', opts || {}),
@@ -17,8 +17,10 @@ contextBridge.exposeInMainWorld('oficina', {
   systemFonts: () => ipcRenderer.invoke('of:system-fonts'),
   translate: (o) => ipcRenderer.invoke('of:translate', o || {}),
   spell: {
-    misspelled: (w) => { try { return webFrame.isWordMisspelled(String(w)); } catch { return false; } },
-    suggest: (w) => { try { return webFrame.getWordSuggestions(String(w)); } catch { return []; } },
+    // diccionario propio de español de México (igual en macOS, Windows y Linux, sin Internet)
+    misspelled: (w) => { try { return ipcRenderer.sendSync('of:spell', 'word', String(w)); } catch { return false; } },
+    check: (words) => { try { return ipcRenderer.sendSync('of:spell', 'check', (words || []).map(String)); } catch { return []; } },
+    suggest: (w) => { try { return ipcRenderer.sendSync('of:spell', 'suggest', String(w)); } catch { return []; } },
     addWord: (w) => ipcRenderer.invoke('of:add-word', w),
   },
   recents: () => ipcRenderer.invoke('of:recents'),

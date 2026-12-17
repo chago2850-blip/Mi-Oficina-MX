@@ -552,6 +552,33 @@ try {
     }
     log(`Gráficos: se guardan en .docx como gráficos nativos con su libro de datos y en .odt, y se vuelven a editar${hasSoffice ? '; sobreviven a LibreOffice' : ''}`);
   }
+  if (part('espacio')) {
+    // ---------------------------------------------------------------- espacio después del párrafo (Intro) y Mayús+Intro
+    await setDoc('<p id="e1">Primera línea</p><p id="e2">Segunda línea</p>'); await wait(200);
+    const mb = () => E(w, () => parseFloat(getComputedStyle(document.getElementById('e1')).marginBottom));
+    assert.ok(await mb() > 5, 'Normal deja espacio después');
+    await E(w, () => { const r = document.createRange(); r.selectNodeContents(document.getElementById('e1')); getSelection().removeAllRanges(); getSelection().addRange(r); window.__escribiente.saveSelection(); });
+    await w.click('#rtab-home').catch(() => {}); await wait(200);
+    await E(w, () => window.__escribiente.saveSelection()); 
+    await w.click('[data-cmd="lineSpacing"]:visible'); await wait(300);
+    const labels = await E(w, () => [...document.querySelectorAll('.dropdown .mi')].map((x) => x.textContent.trim()));
+    const QS = labels.find((x) => /^(Quitar espacio después del párrafo|Remove Space After Paragraph)$/.test(x));
+    assert.ok(QS, JSON.stringify(labels));
+    await E(w, () => [...document.querySelectorAll('.dropdown .mi')].find((x) => /^(Quitar espacio después del párrafo|Remove Space After Paragraph)$/.test(x.textContent.trim())).click()); await wait(200);
+    assert.equal(await mb(), 0);
+    await w.evaluate(async () => window.__shell.saveAsFormat('docx', 'Word')); await wait(900);
+    const file = path.join(out, `${UNTITLED}.docx`);
+    const d = await (await JSZip.loadAsync(fs.readFileSync(file))).file('word/document.xml').async('string');
+    assert.match(d, /<w:spacing [^>]*w:after="0"/);
+    await reopen(w, file); await wait(800);
+    assert.equal(await E(w, () => parseFloat(getComputedStyle(document.querySelector('#editor p')).marginBottom)), 0, 'se conserva al reabrir');
+    // Mayús+Intro: salto de línea dentro del mismo párrafo (sin espacio extra)
+    await setDoc('<p id="e3">Línea uno</p>'); await wait(200);
+    await E(w, () => { const n = document.getElementById('e3').firstChild; const r = document.createRange(); r.setStart(n, n.length); r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r); document.getElementById('editor').focus(); });
+    await w.keyboard.press('Shift+Enter'); await w.keyboard.type('Línea dos');
+    assert.deepEqual(await E(w, () => ({ ps: document.querySelectorAll('#editor p').length, br: !!document.querySelector('#e3 br') })), { ps: 1, br: true });
+    log('Interlineado: quitar o agregar el espacio después del párrafo (se guarda en .docx); Mayús+Intro hace salto de línea');
+  }
   // @@MAS@@
   await closeApp('escribiente'); await wait(600);
   assert.deepEqual(pageErrors, [], `errores en las ventanas:\n${pageErrors.join('\n')}`);
