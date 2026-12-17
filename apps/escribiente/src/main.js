@@ -16,6 +16,7 @@ import * as RV from './revision.js';
 import * as PG2 from './pegar.js';
 import * as AR from './archivo.js';
 import * as IM from './imagen.js';
+import * as GX from './graficos.js';
 import * as WD from './word.js';
 import * as SC from './seccion.js';
 import * as CC from './controles.js';
@@ -698,6 +699,7 @@ function reflectState() {
   const inTable = !!(b && b.closest('table'));
   r.setContextual('table', inTable);
   r.setContextual('picture', !!selImg);
+  r.setContextual('chart', !!selImg?.classList.contains('chart'));
 }
 
 // ------------------------------------------------------------------ insertar
@@ -831,7 +833,7 @@ function startImgResize(e) {
     IM.apply(selImg);
     positionImgBox();
   };
-  const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); shell.markDirty(); schedulePaginate(); };
+  const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); GX.resized(selImg); shell.markDirty(); schedulePaginate(); };
   addEventListener('mousemove', move); addEventListener('mouseup', up);
 }
 function imageOp(op) {
@@ -839,7 +841,7 @@ function imageOp(op) {
   const b = selImg.closest('p,div,li,td') || selImg.parentElement;
   if (op === 'left' || op === 'center' || op === 'right') b.style.textAlign = op;
   if (op === 'size') {
-    form('Tamaño de la imagen', [{ name: 'w', label: 'Ancho (px)', type: 'number', value: selImg.width, min: 16, max: Math.round(pageDims().cw) }]).then((v) => { if (v) { selImg.width = v.w; selImg.removeAttribute('height'); IM.apply(selImg); shell.markDirty(); schedulePaginate(); } });
+    form('Tamaño de la imagen', [{ name: 'w', label: 'Ancho (px)', type: 'number', value: selImg.width, min: 16, max: Math.round(pageDims().cw) }]).then((v) => { if (v) { selImg.width = v.w; selImg.removeAttribute('height'); IM.apply(selImg); GX.resized(selImg); shell.markDirty(); schedulePaginate(); } });
     return;
   }
   if (op === 'reset') { IM.resetPicture(false); return; }
@@ -1340,6 +1342,9 @@ async function onCommand(cmd, arg) {
     case 'endnote': return F.insertEndnote();
     case 'equation': return F3.insertEquation();
     case 'smartart': return F3.insertSmartArt();
+    case 'chart': return GX.insert();
+    case 'chartEdit': return GX.edit(selImg);
+    case 'chartSwap': { const m = selImg && GX.modelOf(selImg); if (!m) return; GX.rerender(selImg, { ...m, cats: m.series.map((x) => x.name), series: m.cats.map((c, i) => ({ name: c, values: m.series.map((x) => x.values[i]) })) }); shell.markDirty(); return; }
     case 'sources': return F3.manageSources();
     case 'bibliography': return F3.updateBibliography();
     case 'compare': return F3.compareDocuments();
@@ -1430,7 +1435,7 @@ const TABS = [
     id: 'insert', label: 'Insertar', groups: [
       { label: 'Páginas', items: [{ cmd: 'cover', label: 'Portada', icon: 'coverPage', size: 'lg', menu: () => WD.coverMenu() }, { cmd: 'blankPage', label: 'Página en blanco', icon: 'blankPage', size: 'lg' }, { cmd: 'pageBreak', label: 'Salto de página', icon: 'pageBreak', size: 'lg', kbd: 'Ctrl+Enter', split: () => { saveSelection(); return SC.breakMenu(() => onCommand('pageBreak'), () => onCommand('columnBreak')); } }] },
       { label: 'Tablas', items: [{ cmd: 'insertTable', label: 'Tabla', icon: 'table', size: 'lg' }, { cmd: 'textToTable', label: 'Texto en tabla…', icon: 'textTable', size: 'lg' }] },
-      { label: 'Ilustraciones', items: [{ cmd: 'insertImage', label: 'Imagen', icon: 'image', size: 'lg' }, { cmd: 'shapes', label: 'Formas', icon: 'star', size: 'lg', menu: () => F.shapeMenu() }, { cmd: 'smartart', label: 'SmartArt', icon: 'layout', size: 'lg' }] },
+      { label: 'Ilustraciones', items: [{ cmd: 'insertImage', label: 'Imagen', icon: 'image', size: 'lg' }, { cmd: 'shapes', label: 'Formas', icon: 'star', size: 'lg', menu: () => F.shapeMenu() }, { cmd: 'smartart', label: 'SmartArt', icon: 'layout', size: 'lg' }, { cmd: 'chart', label: 'Gráfico', icon: 'chart', size: 'lg' }] },
       { label: 'Texto', items: [{ cmd: 'textbox', label: 'Cuadro de texto', icon: 'textbox', size: 'lg' }, { cmd: 'quickParts', label: 'Elementos rápidos', icon: 'quickParts', size: 'lg', menu: () => { saveSelection(); return WD.quickPartsMenu(); } }, { cmd: 'dropCap', label: 'Letra capital', icon: 'dropCap', size: 'lg', split: () => { saveSelection(); return WD.dropCapMenu(); } }] },
       { label: 'Vínculos', items: [{ cmd: 'insertLink', label: 'Vínculo', icon: 'link', size: 'lg', kbd: 'Ctrl+K' }, { stack: [{ cmd: 'bookmark', label: 'Marcador…', icon: 'bookmark', showLabel: true }, { cmd: 'crossRef', label: 'Referencia cruzada…', icon: 'link', showLabel: true }] }] },
       { label: 'Campos', items: [{ cmd: 'fields', label: 'Campos', icon: 'fields', size: 'lg', menu: () => [...IN.FIELDS.map(([k, l]) => ({ label: l, run: () => { saveSelection(); IN.insertField(k); } })), '-', { label: 'Más campos…', run: () => { saveSelection(); IN.fieldDialog(); } }] }] },
@@ -1544,6 +1549,11 @@ const TABS = [
     ],
   },
   {
+    id: 'chart', label: 'Diseño de gráfico', contextual: true, groups: [
+      { label: 'Tipo', items: [{ cmd: 'chartType', label: 'Cambiar tipo', icon: 'chart', size: 'lg', menu: () => GX.TYPES.map(([v, l]) => ({ label: l, icon: GX.modelOf(selImg)?.type === v ? 'check' : undefined, run: () => { const m = GX.modelOf(selImg); if (m) { m.type = v; GX.rerender(selImg, m); shell.markDirty(); } } })) }] },
+      { label: 'Datos', items: [{ cmd: 'chartEdit', label: 'Editar datos', icon: 'table', size: 'lg' }, { cmd: 'chartSwap', label: 'Cambiar filas/columnas', icon: 'rotate', size: 'lg' }] },
+    ],
+  }, {
     id: 'picture', label: 'Imagen', contextual: true, groups: [
       { label: 'Ajustar imagen', items: [
         { cmd: 'imgCorrections', label: 'Correcciones', icon: 'corrections', size: 'lg', split: () => IM.correctionsMenu() },
@@ -1609,6 +1619,7 @@ VW.init({ editor, state, pagesEl, scroller, ribbon: shell.ribbon, shell, paginat
 CC.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, schedulePaginate, setTrack: (on) => F.setTrack(on) });
 SC.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, currentBlock, schedulePaginate, setPage: (o) => setPage(o), PAGE_SIZES });
 WD.init({ editor, state, shell, scroller, insertHTMLAtCursor, restoreSelection, saveSelection, currentBlock, schedulePaginate, selectImage, onCommand: (c, a) => onCommand(c, a), pageDims: () => pageDims() });
+GX.init({ editor, shell, schedulePaginate, insertHTMLAtCursor, saveSelection, restoreSelection, selImg: () => selImg, contentWidth: () => pageDims().cw });
 IM.init({ editor, shell, schedulePaginate, selImg: () => selImg, selectImage, positionImgBox, contentWidth: () => pageDims().cw, zoom: () => state.zoom / 100 });
 TB.init({ editor, shell, currentBlock, restoreSelection, saveSelection, schedulePaginate, selectedBlocks, layoutTabs: () => F.layoutTabs?.() });
 FX.init({ editor, selectedBlocks, restoreSelection, saveSelection, markDirty: () => shell.markDirty(), schedulePaginate, reflectState, FONTS, applySpanStyles, exec });
@@ -1629,4 +1640,4 @@ schedulePaginate();
 shell.start();
 
 // Para pruebas automáticas
-window.__escribiente = { IM, WD, SC, CC, VW, DZ, FXT, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };
+window.__escribiente = { IM, GX, WD, SC, CC, VW, DZ, FXT, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };

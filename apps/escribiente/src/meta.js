@@ -12,6 +12,7 @@ export function collectMeta(editorEl, settings) {
     reactions: (settings.comments || []).filter((c) => c.reactions || c.replies?.some((r) => r.reactions)).map((c) => ({ author: c.author, text: c.text, reactions: c.reactions || null, replies: (c.replies || []).map((r) => ({ text: r.text, reactions: r.reactions || null })) })),
     imgCount: imgs.length,
     smartart: imgs.map((im, i) => (im.classList.contains('smartart') ? { i, data: im.dataset.smartart } : null)).filter(Boolean),
+    charts: imgs.map((im, i) => (im.classList.contains('chart') ? { i, data: im.dataset.chart } : null)).filter(Boolean),
     sources: settings.sources || [],
     cites: [...editorEl.querySelectorAll('.cite')].map((c) => ({ src: c.dataset.src, text: c.textContent })),
     eqs: [...editorEl.querySelectorAll('.eq')].map((e) => e.dataset.tex || ''),
@@ -21,7 +22,7 @@ export function collectMeta(editorEl, settings) {
     // texto del marcador de posición de cada control (Word lo guarda en el glosario)
     ccPh: [...editorEl.querySelectorAll('.cc')].map((c) => c.dataset.ph || null),
   };
-  const empty = !meta.reactions.length && !meta.smartart.length && !meta.sources.length && !meta.cites.length && !meta.eqs.some(Boolean) && !meta.formulas.length && !meta.protect && !meta.design && !meta.ccPh.some(Boolean);
+  const empty = !meta.reactions.length && !meta.smartart.length && !meta.charts.length && !meta.sources.length && !meta.cites.length && !meta.eqs.some(Boolean) && !meta.formulas.length && !meta.protect && !meta.design && !meta.ccPh.some(Boolean);
   return empty ? null : meta;
 }
 
@@ -38,6 +39,7 @@ export function applyMeta(box, meta, comments, renderTex) {
   // diagramas: por posición entre las imágenes
   const imgs = [...box.querySelectorAll('img')];
   if (imgs.length === meta.imgCount) for (const s of meta.smartart || []) { const im = imgs[s.i]; if (im) { im.classList.add('smartart'); im.dataset.smartart = s.data; } }
+  if (imgs.length === meta.imgCount) for (const s of meta.charts || []) { const im = imgs[s.i]; if (im) { im.classList.add('chart'); im.dataset.chart = s.data; } }
   // fórmulas de las tablas (Word y LibreOffice guardan solo el resultado)
   applyFormulasMeta(box, meta.formulas);
   // ecuaciones: el LaTeX original

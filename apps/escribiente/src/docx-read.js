@@ -2,6 +2,7 @@
 // carácter (estilos, fuentes, tamaños, colores, espaciados, sangrías, bordes, sombreado), listas
 // con su numeración, tablas con celdas combinadas y bordes, imágenes, vínculos, notas, comentarios,
 // revisiones, ecuaciones, campos, saltos, encabezado y pie. GPL-3.0
+import { chartFromXml, imgHtml as chartImgHtml } from './graficos.js';
 import temml from 'temml';
 import JSZip from 'jszip';
 import { ommlToLatex, OMML_NS } from './omml.js';
@@ -406,7 +407,19 @@ export async function readDocx(bytes) {
     const txbx = holder.getElementsByTagNameNS('*', 'txbxContent')[0];
     if (txbx) { const inner = await blocks(txbx, relMap, base); return { box: `<div class="tbox"${w ? ` style="width:${w}px"` : ''}>${inner || '<p><br></p>'}</div>` }; }
     const blip = holder.getElementsByTagNameNS(A, 'blip')[0];
-    if (!blip) { if (holder.getElementsByTagNameNS('*', 'chart').length) warnings.add('gráficos'); else warnings.add('formas o diagramas'); return ''; }
+    if (!blip) {
+      const cref = holder.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/chart', 'chart')[0];
+      if (cref) {
+        // gráfico de Word o LibreOffice: se leen sus datos y queda editable
+        const rel = relMap.get(avNs(cref, 'id'));
+        const path = rel && (rel.target.startsWith('/') ? rel.target.slice(1) : (base + rel.target).replace(/[^/]+\/\.\.\//g, ''));
+        const cx = path && await zip.file(path)?.async('string');
+        const m = cx && chartFromXml(cx);
+        if (m) return chartImgHtml(m, w || 480, hh || 288);
+        warnings.add('gráficos'); return '';
+      }
+      warnings.add('formas o diagramas'); return '';
+    }
     const src = await media(relMap, avNs(blip, 'embed'), base);
     if (!src) return '';
     const fmt = fromDrawingXml(holder, !!anchor);

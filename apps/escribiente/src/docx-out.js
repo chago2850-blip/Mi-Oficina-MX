@@ -1,6 +1,7 @@
 // Convierte el documento de Escribiente (HTML del editor) a .docx (Office Open XML). GPL-3.0
 import { sections } from './seccion.js';
 import { fxOf, w14Xml } from './efectos.js';
+import { embedDocxCharts } from './graficos.js';
 import {
   Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, ExternalHyperlink, ImageRun,
   Table, TableRow, TableCell, WidthType, ShadingType, PageBreak, Header, Footer, PageNumber,
@@ -246,6 +247,8 @@ class Builder {
     if (simpleBorder) opts.outline = { type: 'solidFill', solidFillType: 'rgb', value: (hex(f.bc) || '000000'), width: Math.round(Number(f.bw) * 9525) };
     const alt = img.getAttribute('alt') || '';
     if (alt || img.title) opts.altText = { name: img.title || 'Imagen', title: img.title || '', description: alt };
+    // gráfico editable: la imagen queda de respaldo y luego se cambia por el gráfico nativo
+    if (img.classList.contains('chart') && img.dataset.chart) { try { const k = (this.charts ||= []).push(JSON.parse(img.dataset.chart)) - 1; opts.altText = { name: `EscChart${k}`, title: img.title || '', description: alt }; } catch { /* */ } }
     const wrap = f.wrap || 'inline';
     if (wrap !== 'inline') {
       const EMU = 9525; const pos = f.pos || 'left';
@@ -672,6 +675,7 @@ export async function htmlToDocx(editorEl, settings) {
     d = d.replace(R('\uE033(\\d+)\uE034'), (_, k) => `<w:permStart w:id="${k}" w:edGrp="everyone"/>`).replace(R('\uE035(\\d+)\uE036'), (_, k) => `<w:permEnd w:id="${k}"/>`);
     zip.file('word/document.xml', d);
   }
+  if (b.charts?.length) await embedDocxCharts(zip, b.charts);
   const prot = settings.protect && { forms: 'forms', readonly: 'readOnly', comments: 'comments', track: 'trackedChanges' }[settings.protect.mode];
   if (prot) {
     const set = zip.file('word/settings.xml');

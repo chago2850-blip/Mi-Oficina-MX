@@ -43,4 +43,13 @@ try {
   await w.click('#rtab-layout').catch(() => {}); await wait(300);
   await w.evaluate(() => window.__shell.command('zoomPage')).catch(() => {}); await wait(500);
   await w.screenshot({ path: path.join(out, '5-secciones.png') });
+  // fase 3: gráfico editable, tema y efectos de texto
+  await w.evaluate(() => window.__shell.command('zoom100')).catch(() => {});
+  await w.evaluate(() => { const E2 = window.__escribiente; E2.setContent('<h1>Resultados</h1><p id="t1">Ventas del trimestre por región.</p><p id="t2"><br></p>'); E2.DZ.setTheme('moderno'); }); await wait(300);
+  await w.evaluate(() => { const p = document.getElementById('t2'); document.getElementById('editor').focus(); const r = document.createRange(); r.setStart(p, 0); r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r); window.__escribiente.saveSelection(); window.__shell.command('chart'); }); await wait(600);
+  await w.screenshot({ path: path.join(out, '6-grafico-datos.png') });
+  await w.evaluate(() => [...document.querySelectorAll('.modal footer .btn')].pop().click()); await wait(400);
+  await w.evaluate(() => document.querySelector('#editor img.chart').click()); await wait(200);
+  await w.click('#rtab-chart').catch(() => {}); await wait(300);
+  await w.screenshot({ path: path.join(out, '7-grafico.png') });
 } finally { await app.close(); }

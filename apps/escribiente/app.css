@@ -404,3 +404,21 @@ body.multi-page .pages, body.multi-page .ruler, body.multi-page .vruler { displa
 .fx-s { width: 40px; height: 40px; display: grid; place-items: center; background: #fff; border: 1px solid var(--line, #ddd); border-radius: 5px; cursor: pointer; font: 600 24px/1 Calibri, Carlito, sans-serif; overflow: visible; }
 .fx-s:hover, .fx-s:focus-visible { border-color: #675CDC; }
 .fx-s span { line-height: 1; }
+/* gráficos editables (Insertar → Gráfico) */
+img.chart { cursor: default; }
+.gx-dlg .gx-row { display: grid; grid-template-columns: 200px 1fr; gap: 12px; }
+.gx-main { display: grid; grid-template-columns: minmax(0, 1fr) 332px; gap: 14px; margin-top: 8px; align-items: start; }
+.gx-hint { color: var(--ink-3); font-size: 12px; margin: 0 0 6px; }
+.gx-scroll { max-height: 260px; overflow: auto; border: 1px solid var(--line, #d0d0d0); border-radius: 4px; }
+.gx-grid { border-collapse: collapse; }
+.gx-grid td { border: 1px solid var(--line, #dcdcdc); padding: 0; }
+.gx-grid input { width: 84px; border: 0; padding: 4px 6px; font: inherit; font-size: 12px; background: transparent; color: inherit; }
+.gx-grid input:focus { outline: 2px solid #4472C4; outline-offset: -2px; }
+.gx-grid input.gx-head, .gx-grid input.gx-cat { font-weight: 600; }
+.gx-grid input.gx-num { text-align: right; }
+.gx-grid input.gx-corner { background: var(--bg-2, #f3f3f3); }
+.gx-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.gx-tools .btn { font-size: 12px; padding: 3px 8px; }
+.gx-prev { border: 1px solid var(--line, #d0d0d0); border-radius: 4px; background: #fff; min-height: 210px; overflow: hidden; }
+.gx-prev svg { display: block; }
+.modal:has(.gx-dlg) { max-width: min(880px, 94vw); }

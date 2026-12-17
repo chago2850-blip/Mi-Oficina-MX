@@ -489,6 +489,69 @@ try {
     assert.ok(await E(w, () => [...document.querySelectorAll('#editor span')].some((x) => /gradient/.test(x.style.backgroundImage))), 'degradado al reabrir');
     log('Efectos de texto: se guardan en .docx como efectos de Word 2010 y se leen igual');
   }
+  if (part('graficos')) {
+    // ---------------------------------------------------------------- gráficos editables
+    await setDoc('<p id="g0">Ventas del trimestre:</p><p id="g1"><br></p>'); await wait(200);
+    await E(w, () => { const p = document.getElementById('g1'); document.getElementById('editor').focus(); const r = document.createRange(); r.setStart(p, 0); r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r); window.__escribiente.saveSelection(); });
+    await E(w, () => { window.__shell.command('chart'); }); await wait(500);
+    assert.ok(await E(w, () => !!document.querySelector('.gx-grid') && !!document.querySelector('.gx-prev svg')), 'cuadro de datos con vista previa');
+    // datos nuevos: se pegan desde una hoja (tabuladores)
+    await E(w, () => {
+      const inp = document.querySelector('.gx-grid tr:first-child td:first-child input'); inp.focus();
+      const dt = new DataTransfer(); dt.setData('text/plain', '\tNorte\tSur\nEne\t10\t14\nFeb\t12\t18\nMar\t9\t20');
+      inp.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await E(w, () => { const tt = document.querySelector('.gx-dlg input[name=title]'); tt.value = 'Ventas por región'; tt.dispatchEvent(new Event('input', { bubbles: true })); });
+    assert.equal(await E(w, () => document.querySelectorAll('.gx-grid tr').length), 5, 'filas tras pegar (4 categorías y encabezado)');
+    // quita la cuarta categoría que traía el ejemplo
+    await E(w, () => [...document.querySelectorAll('.gx-tools .btn')][1].click());
+    await E(w, () => [...document.querySelectorAll('.gx-tools .btn')][3].click()); // quita la tercera serie del ejemplo
+    await E(w, () => [...document.querySelectorAll('.modal footer .btn')].pop().click()); await wait(400);
+    const model = () => E(w, () => { const g = document.querySelector('#editor img.chart'); return g ? JSON.parse(g.dataset.chart) : null; });
+    const exp = { type: 'column', title: 'Ventas por región', cats: ['Ene', 'Feb', 'Mar'], series: [{ name: 'Norte', values: [10, 12, 9] }, { name: 'Sur', values: [14, 18, 20] }] };
+    assert.deepEqual(await model(), exp);
+    assert.ok(await E(w, () => document.querySelector('#editor img.chart').src.startsWith('data:image/svg+xml')), 'imagen SVG');
+    // pestaña contextual y cambio de tipo
+    await E(w, () => window.__escribiente.IM && document.querySelector('#editor img.chart').click()); await wait(200);
+    await E(w, () => { const g = document.querySelector('#editor img.chart'); const m = JSON.parse(g.dataset.chart); m.type = 'line'; window.__escribiente.GX.rerender(g, m); });
+    assert.equal((await model()).type, 'line');
+    await E(w, () => { const g = document.querySelector('#editor img.chart'); const m = JSON.parse(g.dataset.chart); m.type = 'column'; window.__escribiente.GX.rerender(g, m); });
+    log('Gráficos: insertar con hoja de datos (pegar celdas, agregar y quitar series), vista previa y cambio de tipo');
+    for (const [ext, lab] of [['docx', 'Word'], ['odt', 'ODT']]) {
+      await w.evaluate(async ([e, l]) => window.__shell.saveAsFormat(e, l), [ext, lab]); await wait(1000);
+      const file = path.join(out, `${UNTITLED}.${ext}`);
+      const z = await JSZip.loadAsync(fs.readFileSync(file));
+      if (ext === 'docx') {
+        const d = await z.file('word/document.xml').async('string');
+        assert.match(d, /<c:chart [^>]*r:id="rIdEscChart0"\/>/); assert.ok(!/EscChart0"/.test(d.replace(/rIdEscChart0/g, '')), 'sin nombre provisional');
+        const cx = await z.file('word/charts/chart1.xml').async('string');
+        for (const re of [/<c:barChart><c:barDir val="col"\/>/, /<c:v>Norte<\/c:v>/, /<c:v>20<\/c:v>/, /Ventas por región/, /<c:externalData r:id="rId1">/]) assert.match(cx, re);
+        assert.match(await z.file('[Content_Types].xml').async('string'), /drawingml\.chart\+xml/);
+        assert.ok(z.file('word/embeddings/Hoja_de_datos1.xlsx'), 'libro incrustado');
+        const xz = await JSZip.loadAsync(await z.file('word/embeddings/Hoja_de_datos1.xlsx').async('uint8array'));
+        assert.match(await xz.file('xl/worksheets/sheet1.xml').async('string'), /<c r="C4"><v>20<\/v><\/c>/);
+      }
+      await reopen(w, file); await wait(1000);
+      assert.deepEqual(await model(), exp, ext);
+      if (hasSoffice && ext === 'docx') {
+        // LibreOffice abre el gráfico de Word y lo vuelve a guardar: sus datos se leen de la caché
+        const lo = path.join(out, 'lo-chart'); fs.mkdirSync(lo, { recursive: true });
+        execFileSync('soffice', ['--headless', '--convert-to', 'odt', '--outdir', lo, file], { stdio: 'ignore', timeout: 120000 });
+        const odt = path.join(lo, `${UNTITLED}.odt`);
+        const oz = await JSZip.loadAsync(fs.readFileSync(odt));
+        assert.ok(Object.keys(oz.files).some((f) => /^Object \d+\/content\.xml$/.test(f) || /\/content\.xml$/.test(f) && f !== 'content.xml'), 'LibreOffice lo convirtió en gráfico nativo');
+        fs.mkdirSync(path.join(lo, 'b'), { recursive: true });
+        execFileSync('soffice', ['--headless', '--convert-to', 'docx', '--outdir', path.join(lo, 'b'), odt], { stdio: 'ignore', timeout: 120000 });
+        await reopen(w, path.join(lo, 'b', `${UNTITLED}.docx`)); await wait(1000);
+        const q = await model();
+        console.log(`  LibreOffice docx→odt→docx: ${JSON.stringify(q)}`);
+        assert.deepEqual({ c: q?.cats, s: q?.series.map((x) => [x.name, x.values]) }, { c: exp.cats, s: exp.series.map((x) => [x.name, x.values]) }, 'datos tras LibreOffice');
+        assert.equal(q.title, exp.title);
+        await reopen(w, file); await wait(700);
+      }
+    }
+    log(`Gráficos: se guardan en .docx como gráficos nativos con su libro de datos y en .odt, y se vuelven a editar${hasSoffice ? '; sobreviven a LibreOffice' : ''}`);
+  }
   // @@MAS@@
   await closeApp('escribiente'); await wait(600);
   assert.deepEqual(pageErrors, [], `errores en las ventanas:\n${pageErrors.join('\n')}`);

@@ -21,7 +21,7 @@ export function chartSvg(o, theme, w = o.w, h = o.h) {
   const key = JSON.stringify([o.chartType, o.title, o.data, theme.id, Math.round(w), Math.round(h)]);
   if (cache.has(key)) return cache.get(key);
   const d = o.data || { cats: [], series: [] };
-  const palette = [theme.accent, theme.accent2, '#F08A24', '#1F8FD6', '#2FB4A8', '#8E6CD9', '#E0B000', '#DC3A63'];
+  const palette = theme.palette || [theme.accent, theme.accent2, '#F08A24', '#1F8FD6', '#2FB4A8', '#8E6CD9', '#E0B000', '#DC3A63'];
   const txt = theme.text, axis = { axisLabel: { color: txt, fontSize: 13 }, axisLine: { lineStyle: { color: `${txt}66` } }, splitLine: { lineStyle: { color: `${txt}22` } } };
   const base = {
     animation: false, color: palette, backgroundColor: 'transparent', textStyle: { fontFamily: 'Inter, Carlito, sans-serif' },
