@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import { ommlToLatex, OMML_NS } from './omml.js';
 import { META_DOCX, applyMeta } from './meta.js';
 import { readComments, wrapMarks, sanitize, MK0, MK1, b64 } from './docx-in.js';
+import { fromDrawingXml, attrsFor } from './imagen.js';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -88,7 +89,7 @@ function parsePPr(pPr) {
       case 'pBdr': { o.bdr = {}; for (const s of c.children) { const b = parseBorder(s); if (b !== undefined) o.bdr[s.localName === 'start' ? 'left' : s.localName === 'end' ? 'right' : s.localName] = b; } break; }
       case 'shd': o.shd = parseShd(c); break;
       case 'tabs': o.tabs = kids(c, 'tab').map((t) => ({ k: { left: 'l', start: 'l', center: 'c', right: 'r', end: 'r', decimal: 'd' }[av(t, 'val')], x: num(av(t, 'pos')), f: { dot: '.', hyphen: '-', underscore: '_', middleDot: '·', heavy: '_' }[av(t, 'leader')] || '' })).filter((t) => t.k && t.x != null); break;
-      case 'framePr': o.frame = true; break;
+      case 'framePr': o.frame = true; { const dc = av(c, 'dropCap'); if (dc && dc !== 'none') { o.dropCap = dc; o.dropLines = num(av(c, 'lines')) || 3; o.dropDist = num(av(c, 'hSpace')) || 0; } } break;
       case 'rPr': o.markRPr = c; break;
       case 'sectPr': o.sectPr = c; break;
       default:
@@ -378,16 +379,11 @@ export async function readDocx(bytes) {
     if (!blip) { if (holder.getElementsByTagNameNS('*', 'chart').length) warnings.add('gráficos'); else warnings.add('formas o diagramas'); return ''; }
     const src = await media(relMap, avNs(blip, 'embed'), base);
     if (!src) return '';
-    let style = '';
-    if (anchor) {
-      const ph = [...anchor.children].find((c) => c.localName === 'positionH');
-      const al = ph && [...ph.children].find((c) => c.localName === 'align')?.textContent;
-      const behind = avNs(anchor, 'behindDoc') === '1';
-      const wrapNone = [...anchor.children].some((c) => c.localName === 'wrapNone' || c.localName === 'wrapTopAndBottom');
-      if (!wrapNone && !behind) style = al === 'right' ? 'float:right;margin:0 0 6pt 9pt' : al === 'center' ? '' : 'float:left;margin:0 9pt 6pt 0';
-    }
-    const descr = esc(avNs(holder.getElementsByTagNameNS('*', 'docPr')[0], 'descr') || '');
-    return `<img src="${src}"${w ? ` width="${w}"` : ''}${hh ? ` height="${hh}"` : ''} alt="${descr}"${style ? ` style="${style}"` : ''}>`;
+    const fmt = fromDrawingXml(holder, !!anchor);
+    const dp = holder.getElementsByTagNameNS('*', 'docPr')[0];
+    const descr = esc(avNs(dp, 'descr') || '');
+    const ttl = avNs(dp, 'title');
+    return `<img src="${src}"${w ? ` width="${w}"` : ''}${hh ? ` height="${hh}"` : ''} alt="${descr}"${ttl ? ` title="${esc(ttl)}"` : ''}${attrsFor(fmt, w, hh)}>`;
   }
 
   // contenido en línea de un párrafo (runs, vínculos, campos, revisiones…)
@@ -657,14 +653,17 @@ export async function readDocx(bytes) {
     const stack = []; // listas abiertas {tag, ilvl}
     const closeTo = (lvl) => { while (stack.length && stack[stack.length - 1].ilvl >= lvl) { html += `</li></${stack.pop().tag}>`; } };
     const closeAll = () => closeTo(-1);
-    let prevStyle = null; let prevCtx = false;
+    let prevStyle = null; let prevCtx = false; let dropPending = null;
     const nodes = [];
     const flat = (el) => { for (const n of el.children) { if (n.localName === 'sdt') { const c = kid(n, 'sdtContent'); if (c) flat(c); } else if (n.localName === 'customXml' || n.localName === 'smartTag') flat(n); else nodes.push(n); } };
     flat(container);
     for (const n of nodes) {
       if (n.localName === 'p') {
         const pr = await paragraph(n, relMap, b);
+        // letra capital de Word: párrafo con marco que se une al párrafo siguiente
+        if (pr.p.dropCap) { dropPending = { text: pr.html.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim(), mode: pr.p.dropCap, lines: pr.p.dropLines, dist: pr.p.dropDist ? +(pr.p.dropDist / 567).toFixed(2) : 0 }; continue; }
         let phtml = pr.html;
+        if (dropPending) { const d = dropPending; dropPending = null; if (d.text) phtml = phtml.replace(/^(<[^>]+>)/, `$1<span class="dropcap" data-mode="${d.mode === 'margin' ? 'margin' : 'drop'}" data-lines="${d.lines}"${d.dist ? ` data-dist="${d.dist}"` : ''} style="--dcl:${d.lines}${d.dist ? `;--dcd:${d.dist}cm` : ''}">${d.text}</span>`); }
         // espaciado contextual: sin espacio entre párrafos del mismo estilo
         if (pr.p.contextual && prevCtx && pr.styleId === prevStyle) {
           phtml = phtml.replace(/margin-top:[^;"]*/, 'margin-top:0pt');

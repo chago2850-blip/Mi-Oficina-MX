@@ -4,6 +4,7 @@
 import JSZip from 'jszip';
 import { applyMeta, META_ODT } from './meta.js';
 import { sanitize } from './docx-in.js';
+import { attrsFor } from './imagen.js';
 
 const NS = {
   office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0', style: 'urn:oasis:names:tc:opendocument:xmlns:style:1.0',
@@ -46,6 +47,7 @@ function readProps(st) {
     if (A(pp, 'fo', 'break-after') === 'column') flags.colb = true;
     if (A(pp, 'fo', 'break-before') === 'column') flags.colbb = true;
     if (A(pp, 'fo', 'widows') === '0' || A(pp, 'fo', 'orphans') === '0') flags.widow = '0';
+    const dcp = kid(pp, 'drop-cap'); if (dcp && Number(A(dcp, 'style', 'lines')) > 1) flags.dropcap = { lines: Number(A(dcp, 'style', 'lines')), len: Math.max(1, Number(A(dcp, 'style', 'length')) || 1) };
     const tabs = kid(pp, 'tab-stops');
     // en ODF la posición se mide desde la sangría izquierda del párrafo
     const mlPx = lenToPx(A(pp, 'fo', 'margin-left') || '0');
@@ -248,11 +250,17 @@ export async function readOdt(bytes) {
       const src = await media(A(im, 'xlink', 'href')); if (!src) return '';
       const fst = resolve('graphic', A(n, 'draw', 'style-name'));
       const gs = styles.get(`graphic:${A(n, 'draw', 'style-name')}`)?.el; const gp = gs && kid(gs, 'graphic-properties');
-      const wrap = A(gp, 'style', 'wrap'); const hp = A(gp, 'style', 'horizontal-pos');
-      let style = '';
-      if (A(n, 'text', 'anchor-type') !== 'as-char' && (wrap === 'right' || wrap === 'parallel' || wrap === 'dynamic' || wrap === 'left')) style = hp === 'right' ? 'float:right;margin:0 0 6pt 9pt' : 'float:left;margin:0 9pt 6pt 0';
+      const wrap = A(gp, 'style', 'wrap'); const hp = A(gp, 'style', 'horizontal-pos'); const rt = A(gp, 'style', 'run-through');
       void fst;
-      return `<img src="${src}"${w ? ` width="${w}"` : ''}${hh ? ` height="${hh}"` : ''} alt="${esc(n.getElementsByTagNameNS(NS.svg, 'desc')[0]?.textContent || '')}"${style ? ` style="${style}"` : ''}>`;
+      const d = {};
+      if (A(n, 'text', 'anchor-type') !== 'as-char') {
+        const pos = hp === 'right' ? 'right' : hp === 'center' ? 'center' : 'left';
+        if (wrap === 'run-through') { d.wrap = rt === 'background' ? 'behind' : 'front'; d.pos = pos === 'right' ? 'right' : 'left'; const sx = Math.round(lenToPx(A(n, 'svg', 'x')) || 0), sy = Math.round(lenToPx(A(n, 'svg', 'y')) || 0); if (hp === 'from-left' && sx) d.dx = String(sx); if (sy) d.dy = String(sy); }
+        else if (wrap === 'none') { d.wrap = 'topbottom'; d.pos = pos; }
+        else if (wrap === 'right' || wrap === 'parallel' || wrap === 'dynamic' || wrap === 'left' || wrap === 'biggest') { d.wrap = wrap === 'dynamic' ? 'tight' : 'square'; d.pos = pos === 'center' ? 'left' : pos; }
+      }
+      const desc = n.getElementsByTagNameNS(NS.svg, 'desc')[0]?.textContent || ''; const ttl = n.getElementsByTagNameNS(NS.svg, 'title')[0]?.textContent || '';
+      return `<img src="${src}"${w ? ` width="${w}"` : ''}${hh ? ` height="${hh}"` : ''} alt="${esc(desc)}"${ttl ? ` title="${esc(ttl)}"` : ''}${attrsFor(d, w, hh)}>`;
     }
     return '';
   };
@@ -288,6 +296,7 @@ export async function readOdt(bytes) {
     let boxes = '';
     inner = inner.replace(/([\s\S]*?)/g, (m, b) => { boxes += b; return ''; });
     if (!inner.replace(/<a id="[^"]*" class="bm"><\/a>/g, '').trim()) inner += '<br>';
+    if (st.flags.dropcap) { const dc = st.flags.dropcap; inner = inner.replace(/^((?:<[^>]+>)*)([^<]+)/, (m0, tags, txt) => { const ch = [...txt]; const k = Math.min(dc.len, ch.length); return `${tags}<span class="dropcap" data-mode="drop" data-lines="${dc.lines}" style="--dcl:${dc.lines}">${ch.slice(0, k).join('')}</span>${ch.slice(k).join('')}`; }); }
     let html = `<${tag}${cls ? ` class="${cls}"` : ''}${css ? ` style="${css}"` : ''}${data.length ? ` ${data.join(' ')}` : ''}>${inner}</${tag}>`;
     if (st.flags.pba) html += '<div class="pb" contenteditable="false"></div>';
     if (st.flags.colbb) html = html.replace(/^(<[^>]+>)/, '$1<span class="cbk" contenteditable="false"></span>');

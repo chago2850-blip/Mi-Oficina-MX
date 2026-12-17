@@ -15,6 +15,8 @@ import * as HT from './herramientas.js';
 import * as RV from './revision.js';
 import * as PG2 from './pegar.js';
 import * as AR from './archivo.js';
+import * as IM from './imagen.js';
+import * as WD from './word.js';
 import { FONT_LIST, SYSTEM_FONTS, onSystemFonts, addFontOptions } from '../../shared/fuentes.js';
 import { rtfToHtml } from './rtf.js';
 import { odtToHtml, htmlToOdt } from './odt.js';
@@ -275,6 +277,9 @@ function onEditorKey(e) {
     else if (k === 'f10') { e.preventDefault(); onCommand('marks'); }
   }
   if (mod && e.key === 'F11') { e.preventDefault(); onCommand('stylesPane'); }
+  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g') { e.preventDefault(); saveSelection(); WD.goToDialog(); }
+  if (mod && e.altKey && e.code === 'Space') { e.preventDefault(); saveSelection(); WD.toggleReadAloud(); }
+  if (!mod && !e.shiftKey && !e.altKey && e.key === 'F3') { if (WD.expandAutoText()) e.preventDefault(); }
   if (e.key === 'F9' && !mod) { e.preventDefault(); IN.updateAll(); }
   if (mod && e.key === 'F7') { e.preventDefault(); onCommand('thesaurus'); }
   if (!mod && !e.shiftKey && e.key === 'F7') { e.preventDefault(); onCommand('docReview'); }
@@ -777,6 +782,7 @@ function startImgResize(e) {
     const dx = (ev.clientX - x0) / z * (hd.includes('w') ? -1 : 1);
     selImg.width = Math.round(Math.max(24, Math.min(max, w0 + dx)));
     selImg.removeAttribute('height');
+    IM.apply(selImg);
     positionImgBox();
   };
   const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); shell.markDirty(); schedulePaginate(); };
@@ -787,10 +793,10 @@ function imageOp(op) {
   const b = selImg.closest('p,div,li,td') || selImg.parentElement;
   if (op === 'left' || op === 'center' || op === 'right') b.style.textAlign = op;
   if (op === 'size') {
-    form('Tamaño de la imagen', [{ name: 'w', label: 'Ancho (px)', type: 'number', value: selImg.width, min: 16, max: Math.round(pageDims().cw) }]).then((v) => { if (v) { selImg.width = v.w; selImg.removeAttribute('height'); shell.markDirty(); schedulePaginate(); } });
+    form('Tamaño de la imagen', [{ name: 'w', label: 'Ancho (px)', type: 'number', value: selImg.width, min: 16, max: Math.round(pageDims().cw) }]).then((v) => { if (v) { selImg.width = v.w; selImg.removeAttribute('height'); IM.apply(selImg); shell.markDirty(); schedulePaginate(); } });
     return;
   }
-  if (op === 'reset') { selImg.width = Math.min(selImg.naturalWidth, pageDims().cw); }
+  if (op === 'reset') { IM.resetPicture(false); return; }
   if (op === 'delete') { selImg.remove(); selectImage(null); }
   shell.markDirty(); schedulePaginate();
 }
@@ -841,9 +847,13 @@ function openFind(replace = false, initial = '') {
     const stSel = h('select', { 'aria-label': t('Estilo de párrafo'), style: { maxWidth: '150px' } });
     const fillStyles = () => { const cur = stSel.value; stSel.replaceChildren(h('option', { value: '' }, t('(cualquier estilo)')), ...ES.allPara().map((x) => h('option', { value: x.id }, t(x.name)))); stSel.value = cur; };
     let selRange = null;
-    const opts = () => ({ matchCase: mc.checked, accents: acc.checked, words: ww.checked, regex: rx.checked, style: stSel.value, inSel: insel.checked ? selRange : null });
+    // caracteres especiales de Word (^p, ^t, ^#…): la búsqueda se vuelve una expresión regular
+    const special = () => !rx.checked && WD.hasSpecial(q.value);
+    const opts = () => ({ matchCase: mc.checked, accents: acc.checked || special(), words: ww.checked, regex: rx.checked || special(), style: stSel.value, inSel: insel.checked ? selRange : null });
+    const query = () => (special() ? WD.specialToRegex(q.value) : q.value);
+    const repText = (r) => (special() ? WD.specialReplacement(rep.value, r.toString()) : HT.replacementFor(r, rep.value, opts()));
     const run = () => {
-      try { findState.ranges = HT.findRanges(editor, q.value, opts()); q.classList.remove('bad'); } catch { findState.ranges = []; q.classList.add('bad'); }
+      try { findState.ranges = HT.findRanges(editor, query(), opts()); q.classList.remove('bad'); } catch { findState.ranges = []; q.classList.add('bad'); }
       findState.idx = findState.ranges.length ? 0 : -1;
       count.textContent = q.value ? (findState.ranges.length ? `1 de ${findState.ranges.length}` : 'Sin resultados') : '';
       paintFind();
@@ -857,12 +867,12 @@ function openFind(replace = false, initial = '') {
     const replaceOne = () => {
       const r = findState.ranges[findState.idx]; if (!r) return;
       const s = document.getSelection(); s.removeAllRanges(); s.addRange(r);
-      document.execCommand('insertText', false, HT.replacementFor(r, rep.value, opts()));
+      document.execCommand('insertText', false, repText(r));
       shell.markDirty(); run();
     };
     const replaceAll = () => {
       const n = findState.ranges.length; if (!n) return;
-      for (let i = n - 1; i >= 0; i--) { const s = document.getSelection(); s.removeAllRanges(); s.addRange(findState.ranges[i]); document.execCommand('insertText', false, HT.replacementFor(findState.ranges[i], rep.value, opts())); }
+      for (let i = n - 1; i >= 0; i--) { const s = document.getSelection(); s.removeAllRanges(); s.addRange(findState.ranges[i]); document.execCommand('insertText', false, repText(findState.ranges[i])); }
       shell.markDirty(); run(); toast(`${n} reemplazos`);
     };
     q.addEventListener('input', run);
@@ -872,10 +882,12 @@ function openFind(replace = false, initial = '') {
     insel.addEventListener('change', () => { if (insel.checked) { const s = getSelection(); selRange = savedRange ? savedRange.cloneRange() : s.rangeCount ? s.getRangeAt(0).cloneRange() : null; } run(); });
     stSel.addEventListener('focus', fillStyles);
     const repRow = h('div', { class: 'row' }, rep, h('button', { class: 'btn', onclick: replaceOne }, 'Reemplazar'), h('button', { class: 'btn', onclick: replaceAll }, 'Todos'));
+    const special_ = h('button', { class: 'btn ghost', title: t('Caracteres especiales'), onclick: (e) => dropdown(e.currentTarget, [['^p', 'Marca de párrafo'], ['^t', 'Carácter de tabulación'], ['^#', 'Cualquier dígito'], ['^$', 'Cualquier letra'], ['^?', 'Cualquier carácter'], ['^w', 'Espacio en blanco'], ['^-', 'Guion opcional'], ['^^', 'Acento circunflejo']].map(([c, l]) => ({ label: `${t(l)}   ${c}`, run: () => { q.value += c; q.focus(); run(); } }))) }, t('Especial'));
+    const hiAll = h('button', { class: 'btn ghost hi-all', title: t('Resaltar en amarillo todo lo encontrado'), onclick: () => { const n = WD.highlightAll(findState.ranges); if (n) toast(tf('{0} resultados resaltados', n)); run(); } }, t('Resaltar todo'));
     findbar = h('div', { class: 'findbar' },
       h('div', { class: 'row' }, q, count, h('button', { class: 'rb sm', title: 'Anterior', html: icon('chevronDown', 16).replace('M6 9l6 6 6-6', 'M6 15l6-6 6 6'), onclick: () => step(-1) }), h('button', { class: 'rb sm', title: 'Siguiente', html: icon('chevronDown', 16), onclick: () => step(1) }), h('button', { class: 'rb sm', title: 'Cerrar', html: icon('close', 16), onclick: () => closeFind() })),
       repRow,
-      h('div', { class: 'row', style: { gap: '14px', fontSize: '12px', flexWrap: 'wrap' } }, h('label', { class: 'check' }, mc, 'Mayúsculas'), h('label', { class: 'check' }, acc, 'Distinguir acentos'), h('label', { class: 'check' }, ww, 'Palabras completas'), h('label', { class: 'check' }, rx, 'Expresiones regulares'), h('label', { class: 'check' }, insel, 'Solo en la selección'), stSel));
+      h('div', { class: 'row', style: { gap: '14px', fontSize: '12px', flexWrap: 'wrap' } }, h('label', { class: 'check' }, mc, 'Mayúsculas'), h('label', { class: 'check' }, acc, 'Distinguir acentos'), h('label', { class: 'check' }, ww, 'Palabras completas'), h('label', { class: 'check' }, rx, 'Expresiones regulares'), h('label', { class: 'check' }, insel, 'Solo en la selección'), stSel, special_, hiAll));
     fillStyles();
     findbar.q = q; findbar.rep = repRow; findbar.run = run; findbar.opts = { mc, acc, ww, rx, insel, stSel };
     shell.workspace.append(findbar);
@@ -1214,12 +1226,29 @@ async function onCommand(cmd, arg) {
     case 'selRow': return TB.selectWhole('row');
     case 'selCol': return TB.selectWhole('col');
     case 'selTable': return TB.selectWhole('table');
-    case 'imgLeft': return imageOp('left');
-    case 'imgCenter': return imageOp('center');
-    case 'imgRight': return imageOp('right');
+    case 'imgLeft': return IM.setPos('left');
+    case 'imgCenter': return IM.setPos('center');
+    case 'imgRight': return IM.setPos('right');
     case 'imgSize': return imageOp('size');
     case 'imgReset': return imageOp('reset');
     case 'imgDelete': return imageOp('delete');
+    case 'imgWrap': return IM.setWrap(arg || 'square');
+    case 'dropCap': return WD.dropCapDialog();
+    case 'cover': return WD.insertCover(arg || 'clasica');
+    case 'blankPage': return WD.insertBlankPage();
+    case 'quickParts': return;
+    case 'goTo': return WD.goToDialog();
+    case 'readAloud': return WD.toggleReadAloud();
+    case 'a11y': return WD.toggleA11y();
+    case 'imgFront': return IM.setWrap('front');
+    case 'imgBehind': return IM.setWrap('behind');
+    case 'imgRotate': return IM.rotate(90);
+    case 'imgCrop': return IM.cropDialog();
+    case 'imgAlt': return IM.altTextDialog();
+    case 'imgLayout': return IM.layoutDialog();
+    case 'imgChange': return IM.changePicture();
+    case 'imgCorrections': return IM.correctionsDialog();
+    case 'imgColor': case 'imgAlpha': case 'imgStyle': case 'imgBorder': case 'imgEffects': return;
     case 'exportDocx': return shell.saveAsFormat('docx', 'Documento de Word');
     case 'painter': return F.startPainter(false);
     case 'navPane': return F.toggleNav();
@@ -1318,15 +1347,15 @@ const TABS = [
         ] },
       ] },
       { label: 'Estilos', items: [{ render: styleGallery }, { stack: [{ cmd: 'stylesPane', label: 'Panel de estilos (Ctrl+F11)', icon: 'styles' }, { cmd: 'newStyle', label: 'Nuevo estilo a partir de la selección…', icon: 'plus' }, { cmd: 'chapters', label: 'Numeración de capítulos', icon: 'chapters', menu: () => ES.chapterMenu() }] }] },
-      { label: 'Edición', items: [{ stack: [{ cmd: 'find', label: 'Buscar', icon: 'find', showLabel: true, kbd: 'Ctrl+F' }, { cmd: 'replace', label: 'Reemplazar', icon: 'replace', showLabel: true, kbd: 'Ctrl+H' }, { cmd: 'selectAll', label: 'Seleccionar', icon: 'check', showLabel: true }] }] },
+      { label: 'Edición', items: [{ stack: [{ cmd: 'find', label: 'Buscar', icon: 'find', showLabel: true, kbd: 'Ctrl+F' }, { cmd: 'replace', label: 'Reemplazar', icon: 'replace', showLabel: true, kbd: 'Ctrl+H' }, { cmd: 'goTo', label: 'Ir a…', icon: 'goTo', showLabel: true, kbd: 'Ctrl+G' }, { cmd: 'selectAll', label: 'Seleccionar', icon: 'check', showLabel: true }] }] },
     ],
   },
   {
     id: 'insert', label: 'Insertar', groups: [
-      { label: 'Páginas', items: [{ cmd: 'pageBreak', label: 'Salto de página', icon: 'pageBreak', size: 'lg', kbd: 'Ctrl+Enter', split: () => [{ label: 'Salto de página', kbd: 'Ctrl+Enter', run: () => onCommand('pageBreak') }, { label: 'Salto de columna', kbd: 'Ctrl+Mayús+Enter', run: () => onCommand('columnBreak') }] }] },
+      { label: 'Páginas', items: [{ cmd: 'cover', label: 'Portada', icon: 'coverPage', size: 'lg', menu: () => WD.coverMenu() }, { cmd: 'blankPage', label: 'Página en blanco', icon: 'blankPage', size: 'lg' }, { cmd: 'pageBreak', label: 'Salto de página', icon: 'pageBreak', size: 'lg', kbd: 'Ctrl+Enter', split: () => [{ label: 'Salto de página', kbd: 'Ctrl+Enter', run: () => onCommand('pageBreak') }, { label: 'Salto de columna', kbd: 'Ctrl+Mayús+Enter', run: () => onCommand('columnBreak') }] }] },
       { label: 'Tablas', items: [{ cmd: 'insertTable', label: 'Tabla', icon: 'table', size: 'lg' }, { cmd: 'textToTable', label: 'Texto en tabla…', icon: 'textTable', size: 'lg' }] },
       { label: 'Ilustraciones', items: [{ cmd: 'insertImage', label: 'Imagen', icon: 'image', size: 'lg' }, { cmd: 'shapes', label: 'Formas', icon: 'star', size: 'lg', menu: () => F.shapeMenu() }, { cmd: 'smartart', label: 'SmartArt', icon: 'layout', size: 'lg' }] },
-      { label: 'Texto', items: [{ cmd: 'textbox', label: 'Cuadro de texto', icon: 'textbox', size: 'lg' }] },
+      { label: 'Texto', items: [{ cmd: 'textbox', label: 'Cuadro de texto', icon: 'textbox', size: 'lg' }, { cmd: 'quickParts', label: 'Elementos rápidos', icon: 'quickParts', size: 'lg', menu: () => { saveSelection(); return WD.quickPartsMenu(); } }, { cmd: 'dropCap', label: 'Letra capital', icon: 'dropCap', size: 'lg', split: () => { saveSelection(); return WD.dropCapMenu(); } }] },
       { label: 'Vínculos', items: [{ cmd: 'insertLink', label: 'Vínculo', icon: 'link', size: 'lg', kbd: 'Ctrl+K' }, { stack: [{ cmd: 'bookmark', label: 'Marcador…', icon: 'bookmark', showLabel: true }, { cmd: 'crossRef', label: 'Referencia cruzada…', icon: 'link', showLabel: true }] }] },
       { label: 'Campos', items: [{ cmd: 'fields', label: 'Campos', icon: 'fields', size: 'lg', menu: () => [...IN.FIELDS.map(([k, l]) => ({ label: l, run: () => { saveSelection(); IN.insertField(k); } })), '-', { label: 'Más campos…', run: () => { saveSelection(); IN.fieldDialog(); } }] }] },
       { label: 'Encabezado y pie', items: [{ cmd: 'headerFooter', label: 'Encabezado y pie', icon: 'header', size: 'lg' }, { cmd: 'headerFooter', label: 'Número de página', icon: 'pageNum', size: 'lg' }] },
@@ -1372,6 +1401,8 @@ const TABS = [
   {
     id: 'review', label: 'Revisar', groups: [
       { label: 'Revisión', items: [{ cmd: 'docReview', label: 'Revisión de documento', icon: 'spellDoc', size: 'lg', kbd: 'F7' }, { cmd: 'spell', label: 'Ortografía', icon: 'spell', size: 'lg' }, { cmd: 'wordCount', label: 'Contar palabras', icon: 'words', size: 'lg' }, { cmd: 'thesaurus', label: 'Sinónimos', icon: 'thesaurus', size: 'lg', kbd: 'Ctrl+F7' }] },
+      { label: 'Voz', items: [{ cmd: 'readAloud', label: 'Leer en voz alta', icon: 'readAloud', size: 'lg', kbd: 'Ctrl+Alt+Espacio' }] },
+      { label: 'Accesibilidad', items: [{ cmd: 'a11y', label: 'Comprobar accesibilidad', icon: 'a11y', size: 'lg' }] },
       { label: 'Idioma', items: [{ cmd: 'translate', label: 'Traducir', icon: 'translate', size: 'lg' }] },
       { label: 'Herramientas', items: [{ stack: [{ cmd: 'autocorrect', label: 'Autocorrección…', icon: 'check', showLabel: true }, { cmd: 'hyphenation', label: 'Separación silábica…', icon: 'hyphen', showLabel: true }, { cmd: 'sortParas', label: 'Ordenar párrafos…', icon: 'sortAsc', showLabel: true }] }] },
       { label: 'Comentarios', items: [{ cmd: 'comment', label: 'Nuevo comentario', icon: 'comment', size: 'lg' }, { cmd: 'showComments', label: 'Mostrar comentarios', icon: 'notes', size: 'lg' }] },
@@ -1408,8 +1439,23 @@ const TABS = [
   },
   {
     id: 'picture', label: 'Imagen', contextual: true, groups: [
-      { label: 'Posición', items: [{ cmd: 'imgLeft', label: 'Izquierda', icon: 'alignLeft', size: 'lg' }, { cmd: 'imgCenter', label: 'Centro', icon: 'alignCenter', size: 'lg' }, { cmd: 'imgRight', label: 'Derecha', icon: 'alignRight', size: 'lg' }] },
-      { label: 'Tamaño', items: [{ cmd: 'imgSize', label: 'Tamaño…', icon: 'zoomIn', size: 'lg' }, { cmd: 'imgReset', label: 'Restablecer', icon: 'undo', size: 'lg' }, { cmd: 'imgDelete', label: 'Eliminar', icon: 'trash', size: 'lg' }] },
+      { label: 'Ajustar imagen', items: [
+        { cmd: 'imgCorrections', label: 'Correcciones', icon: 'corrections', size: 'lg', split: () => IM.correctionsMenu() },
+        { cmd: 'imgColor', label: 'Color', icon: 'picColor', size: 'lg', menu: () => IM.colorMenu() },
+        { cmd: 'imgAlpha', label: 'Transparencia', icon: 'transparency', size: 'lg', menu: () => IM.alphaMenu() },
+        { stack: [{ cmd: 'imgChange', label: 'Cambiar imagen…', icon: 'changePic', showLabel: true }, { cmd: 'imgReset', label: 'Restablecer imagen', icon: 'undo', showLabel: true, split: () => [{ label: 'Restablecer imagen', run: () => IM.resetPicture(false) }, { label: 'Restablecer imagen y tamaño', run: () => IM.resetPicture(true) }] }] },
+      ] },
+      { label: 'Estilos de imagen', items: [
+        { cmd: 'imgStyle', label: 'Estilos', icon: 'picStyle', size: 'lg', menu: () => IM.styleMenu() },
+        { stack: [{ cmd: 'imgBorder', label: 'Borde de imagen', icon: 'borders', showLabel: true, menu: () => IM.borderMenu() }, { cmd: 'imgEffects', label: 'Efectos de imagen', icon: 'effects', showLabel: true, menu: () => IM.effectsMenu() }] },
+      ] },
+      { label: 'Accesibilidad', items: [{ cmd: 'imgAlt', label: 'Texto alternativo', icon: 'altText', size: 'lg' }] },
+      { label: 'Organizar', items: [
+        { cmd: 'imgWrap', label: 'Ajustar texto', icon: 'wrap', size: 'lg', menu: () => IM.wrapMenu() },
+        { stack: [{ cmd: 'imgLeft', label: 'Izquierda', icon: 'alignLeft', showLabel: true }, { cmd: 'imgCenter', label: 'Centro', icon: 'alignCenter', showLabel: true }, { cmd: 'imgRight', label: 'Derecha', icon: 'alignRight', showLabel: true }] },
+        { stack: [{ cmd: 'imgFront', label: 'Traer delante del texto', icon: 'front', showLabel: true }, { cmd: 'imgBehind', label: 'Enviar detrás del texto', icon: 'back', showLabel: true }, { cmd: 'imgRotate', label: 'Girar', icon: 'rotate', showLabel: true, split: () => IM.rotateMenu() }] },
+      ] },
+      { label: 'Tamaño', items: [{ cmd: 'imgCrop', label: 'Recortar', icon: 'crop', size: 'lg', split: () => IM.cropMenu() }, { stack: [{ cmd: 'imgSize', label: 'Tamaño…', icon: 'zoomIn', showLabel: true }, { cmd: 'imgLayout', label: 'Más opciones de diseño…', icon: 'dialogLauncher', showLabel: true }, { cmd: 'imgDelete', label: 'Eliminar', icon: 'trash', showLabel: true }] }] },
     ],
   },
 ];
@@ -1451,6 +1497,8 @@ HT.init({ editor, state, shell, saveSelection, restoreSelection, schedulePaginat
 PG.init({ state, editor, get pagesEl() { return pagesEl; }, shell, schedulePaginate });
 AR.init({ state, editor, shell, settings: () => snapshotSettings() });
 IN.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, currentBlock, schedulePaginate });
+WD.init({ editor, state, shell, scroller, insertHTMLAtCursor, restoreSelection, saveSelection, currentBlock, schedulePaginate, selectImage, onCommand: (c, a) => onCommand(c, a), pageDims: () => pageDims() });
+IM.init({ editor, shell, schedulePaginate, selImg: () => selImg, selectImage, positionImgBox, contentWidth: () => pageDims().cw, zoom: () => state.zoom / 100 });
 TB.init({ editor, shell, currentBlock, restoreSelection, saveSelection, schedulePaginate, selectedBlocks, layoutTabs: () => F.layoutTabs?.() });
 FX.init({ editor, selectedBlocks, restoreSelection, saveSelection, markDirty: () => shell.markDirty(), schedulePaginate, reflectState, FONTS, applySpanStyles, exec });
 F3.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, schedulePaginate, paginate, setContent: (html, s) => setContent(html, s), zoomWidth: () => onCommand('zoomWidth'), setZoom: (v) => zoom.set(v) });
@@ -1470,4 +1518,4 @@ schedulePaginate();
 shell.start();
 
 // Para pruebas automáticas
-window.__escribiente = { RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };
+window.__escribiente = { IM, WD, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };

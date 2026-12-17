@@ -3,6 +3,7 @@ import JSZip from 'jszip';
 import { t } from '../../shared/i18n.js';
 import { collectMeta, applyMeta, META_ODT } from './meta.js';
 import { LIST_PRESETS, CHAPTER_PRESETS, BUILTIN, BUILTIN_CHAR } from './estilos.js';
+import { dataOf, bakeForExport } from './imagen.js';
 
 const NS = {
   office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0', style: 'urn:oasis:names:tc:opendocument:xmlns:style:1.0',
@@ -112,10 +113,14 @@ export async function htmlToOdt(editorEl, settings) {
   const paraStyle = (el, parent) => {
     const ov = overrideOf(el);
     if (ov) { const tmp = el.cloneNode(false); tmp.style.cssText = `${Object.entries(ov).map(([k, v]) => `${k}:${v}`).join(';')};${el.getAttribute('style') || ''}`; el = tmp; }
-    const { props, tabs, tprops } = paraStyleProps(el);
-    if (!props.length && !tabs && !tprops.length) return parent;
-    const key = `P|${parent}|${props.join(' ')}|${tabs}|${tprops.join(' ')}`;
-    if (!autoStyles.has(key)) { const name = `P${autoStyles.size + 1}`; autoStyles.set(key, name); styleXml.push(`<style:style style:name="${name}" style:family="paragraph" style:parent-style-name="${parent}"><style:paragraph-properties ${props.join(' ')}>${tabs ? `<style:tab-stops>${tabs}</style:tab-stops>` : ''}</style:paragraph-properties>${tprops.length ? `<style:text-properties ${tprops.join(' ')}/>` : ''}</style:style>`); }
+    const { props, tabs: tabs0, tprops } = paraStyleProps(el);
+    // letra capital: propiedad del párrafo en ODF
+    const dcap = el.querySelector?.(':scope > .dropcap');
+    const tabs = `${tabs0 || ''}`;
+    const dcXml = dcap ? `<style:drop-cap style:lines="${Number(dcap.dataset.lines) || 3}" style:length="${[...dcap.textContent].length}" style:distance="${(Number(dcap.dataset.dist) || 0.1).toFixed(2)}cm"/>` : '';
+    if (!props.length && !tabs && !tprops.length && !dcXml) return parent;
+    const key = `P|${parent}|${props.join(' ')}|${tabs}|${tprops.join(' ')}|${dcXml}`;
+    if (!autoStyles.has(key)) { const name = `P${autoStyles.size + 1}`; autoStyles.set(key, name); styleXml.push(`<style:style style:name="${name}" style:family="paragraph" style:parent-style-name="${parent}"><style:paragraph-properties ${props.join(' ')}>${tabs ? `<style:tab-stops>${tabs}</style:tab-stops>` : ''}${dcXml}</style:paragraph-properties>${tprops.length ? `<style:text-properties ${tprops.join(' ')}/>` : ''}</style:style>`); }
     return autoStyles.get(key);
   };
   const paraStyleProps = (el) => {
@@ -224,13 +229,33 @@ export async function htmlToOdt(editorEl, settings) {
     return out;
   };
   const image = async (img) => {
-    const m = /^data:image\/([a-z+]+);base64,(.*)$/i.exec(img.getAttribute('src') || ''); if (!m) return '';
+    const baked = await bakeForExport(img, { rotate: true });
+    const srcUrl = baked ? baked.url : (img.getAttribute('src') || '');
+    const m = /^data:image\/([a-z+]+);base64,(.*)$/i.exec(srcUrl); if (!m) return '';
     let ext = m[1].toLowerCase().replace('jpeg', 'jpg').replace('svg+xml', 'svg');
     const name = `Pictures/img${pictures.length + 1}.${ext}`;
     pictures.push(name);
     zip.file(name, m[2], { base64: true });
-    const w = img.width || img.naturalWidth || 300, hgt = img.height || Math.round(w * ((img.naturalHeight || 1) / (img.naturalWidth || 1)));
-    return `<draw:frame draw:name="Imagen${pictures.length}" text:anchor-type="as-char" svg:width="${px2cm(w)}" svg:height="${px2cm(hgt)}"><draw:image xlink:href="${name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>`;
+    let w = img.width || img.naturalWidth || 300, hgt = img.height || Math.round(w * ((img.naturalHeight || 1) / (img.naturalWidth || 1)));
+    if (baked) { w = baked.w; hgt = baked.h; }
+    const f = dataOf(img); const wrap = f.wrap || 'inline'; const pos = f.pos || 'left';
+    const alt = img.getAttribute('alt') ? `<svg:desc>${x(img.getAttribute('alt'))}</svg:desc>` : '';
+    const ttl = img.title ? `<svg:title>${x(img.title)}</svg:title>` : '';
+    const inner = `<draw:image xlink:href="${name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${ttl}${alt}`;
+    if (wrap === 'inline') return `<draw:frame draw:name="Imagen${pictures.length}" text:anchor-type="as-char" svg:width="${px2cm(w)}" svg:height="${px2cm(hgt)}">${inner}</draw:frame>`;
+    const free = wrap === 'behind' || wrap === 'front';
+    const dist = (f.dist != null ? Number(f.dist) : 9) / 72 * 2.54;
+    const props = [
+      free ? 'style:wrap="run-through"' : wrap === 'topbottom' ? 'style:wrap="none"' : `style:wrap="${wrap === 'tight' ? 'dynamic' : 'parallel'}"`,
+      free ? `style:run-through="${wrap === 'behind' ? 'background' : 'foreground'}"` : '',
+      `style:horizontal-pos="${free && Number(f.dx) ? 'from-left' : pos === 'right' ? 'right' : pos === 'center' ? 'center' : 'left'}"`, 'style:horizontal-rel="paragraph"',
+      `style:vertical-pos="${free && Number(f.dy) ? 'from-top' : 'top'}"`, 'style:vertical-rel="paragraph"',
+      free ? '' : `fo:margin-left="${pos === 'left' ? 0 : dist.toFixed(2)}cm" fo:margin-right="${pos === 'right' ? 0 : dist.toFixed(2)}cm" fo:margin-bottom="${(dist * 0.67).toFixed(2)}cm"`,
+    ].filter(Boolean).join(' ');
+    const key = `G|${props}`;
+    if (!autoStyles.has(key)) { const nm = `Gr${autoStyles.size + 1}`; autoStyles.set(key, nm); styleXml.push(`<style:style style:name="${nm}" style:family="graphic" style:parent-style-name="Graphics"><style:graphic-properties ${props}/></style:style>`); }
+    const pos2 = free ? `${Number(f.dx) ? ` svg:x="${px2cm(Number(f.dx) + (pos === 'right' ? 0 : 0))}"` : ''}${Number(f.dy) ? ` svg:y="${px2cm(Number(f.dy))}"` : ''}` : '';
+    return `<draw:frame draw:style-name="${autoStyles.get(key)}" draw:name="Imagen${pictures.length}" text:anchor-type="char"${pos2} svg:width="${px2cm(w)}" svg:height="${px2cm(hgt)}" draw:z-index="${wrap === 'behind' ? 0 : 5}">${inner}</draw:frame>`;
   };
   // estilos de lista: uno por cada tipo usado (biblioteca de listas o tipo de la lista)
   const listStyles = new Map();

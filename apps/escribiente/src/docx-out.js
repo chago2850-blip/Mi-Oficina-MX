@@ -5,11 +5,13 @@ import {
   LevelFormat, PageOrientation, BorderStyle, TabStopType, LineRuleType, VerticalMergeType, VerticalAlignTable, TableLayoutType, AlignmentType as AT,
   CommentRangeStart, CommentRangeEnd, CommentReference, InsertedTextRun, DeletedTextRun, FootnoteReferenceRun, SectionType, Tab,
   SimpleField, Bookmark, ColumnBreak,
+  HorizontalPositionRelativeFrom, VerticalPositionRelativeFrom, HorizontalPositionAlign, TextWrappingType, TextWrappingSide,
   Math as OMath, MathRun, MathFraction, MathSuperScript, MathSubScript, MathSubSuperScript, MathRadical, MathSum, MathIntegral,
 } from 'docx';
 import JSZip from 'jszip';
 import { t } from '../../shared/i18n.js';
 import { collectMeta, META_DOCX } from './meta.js';
+import { dataOf, bakeForExport } from './imagen.js';
 import { LIST_PRESETS, CHAPTER_PRESETS, BUILTIN, BUILTIN_CHAR } from './estilos.js';
 
 const PX_TWIP = 15; // 1 px (96 ppp) = 15 twips
@@ -208,10 +210,34 @@ class Builder {
       const tmp = new Image(); tmp.src = img.src; await tmp.decode().catch(() => {});
       d = await rasterize(tmp);
     }
-    const w = img.width || parseFloat(img.style.width) || img.naturalWidth || 300;
+    let w = img.width || parseFloat(img.style.width) || img.naturalWidth || 300;
     const ratio = (img.naturalHeight || 1) / (img.naturalWidth || 1);
-    const hgt = img.height || Math.round(w * ratio);
-    return new ImageRun({ type: d.type, data: d.bytes, transformation: { width: Math.round(w), height: Math.round(hgt) } });
+    let hgt = img.height || Math.round(w * ratio);
+    // formato de imagen (Formato → Imagen): Word lee giro, volteo, contorno y ajuste; lo demás se hornea en un PNG
+    const f = dataOf(img);
+    const simpleBorder = Number(f.bw) && !f.radius && !Number(f.shadow);
+    const baked = await bakeForExport(img, { border: !simpleBorder });
+    if (baked) { d = { type: 'png', bytes: baked.bytes }; w = baked.w; hgt = baked.h; }
+    const opts = { type: d.type, data: d.bytes, transformation: { width: Math.round(w), height: Math.round(hgt) } };
+    if (Number(f.rot)) opts.transformation.rotation = Number(f.rot);
+    if (f.flip) opts.transformation.flip = { horizontal: /h/.test(f.flip), vertical: /v/.test(f.flip) };
+    if (simpleBorder) opts.outline = { type: 'solidFill', solidFillType: 'rgb', value: (hex(f.bc) || '000000'), width: Math.round(Number(f.bw) * 9525) };
+    const alt = img.getAttribute('alt') || '';
+    if (alt || img.title) opts.altText = { name: img.title || 'Imagen', title: img.title || '', description: alt };
+    const wrap = f.wrap || 'inline';
+    if (wrap !== 'inline') {
+      const EMU = 9525; const pos = f.pos || 'left';
+      const dist = Math.round((f.dist != null ? Number(f.dist) : 9) * 12700);
+      const free = wrap === 'behind' || wrap === 'front';
+      opts.floating = {
+        horizontalPosition: free && Number(f.dx) ? { relative: HorizontalPositionRelativeFrom.COLUMN, offset: Math.round(Number(f.dx) * EMU) + (pos === 'right' ? Math.round((this.contentW || 600) - w) * EMU : 0) } : { relative: HorizontalPositionRelativeFrom.COLUMN, align: pos === 'right' ? HorizontalPositionAlign.RIGHT : pos === 'center' ? HorizontalPositionAlign.CENTER : HorizontalPositionAlign.LEFT },
+        verticalPosition: { relative: VerticalPositionRelativeFrom.PARAGRAPH, offset: free ? Math.round((Number(f.dy) || 0) * EMU) : 0 },
+        allowOverlap: true, behindDocument: wrap === 'behind', zIndex: wrap === 'behind' ? 0 : 10,
+        wrap: free ? { type: TextWrappingType.NONE } : wrap === 'topbottom' ? { type: TextWrappingType.TOP_AND_BOTTOM } : { type: wrap === 'tight' ? TextWrappingType.TIGHT : TextWrappingType.SQUARE, side: TextWrappingSide.BOTH_SIDES },
+        margins: free ? undefined : { left: pos === 'left' ? 0 : dist, right: pos === 'right' ? 0 : dist, top: wrap === 'topbottom' ? 76200 : 0, bottom: Math.round(dist * 0.67) },
+      };
+    }
+    return new ImageRun(opts);
   }
 
   paraProps(el, extra = {}) {
@@ -387,6 +413,24 @@ class Builder {
     const tag = el.tagName;
     if (!/^(P|H[1-6]|DIV|UL|OL|TABLE|BLOCKQUOTE|HR|LI|PRE)$/.test(tag)) { const wrap = document.createElement('p'); wrap.append(el.cloneNode(true)); return [await this.paragraph(wrap)]; }
     if (el.classList?.contains('pb')) return [new Paragraph({ children: [new PageBreak()] })];
+    // letra capital: Word la guarda como un párrafo aparte con marco de letra capital antes del párrafo
+    const dcap = /^(P|H[1-6]|BLOCKQUOTE)$/.test(tag) ? el.querySelector(':scope > .dropcap') : null;
+    if (dcap) {
+      const lines = Math.max(1, Math.min(10, Number(dcap.dataset.lines) || 3));
+      const cs = getComputedStyle(el); const fpx = parseFloat(cs.fontSize) || 14.67; const lpx = parseFloat(cs.lineHeight) || fpx * 1.15;
+      const base = fmtFromStyle(el.style, {}); delete base.shade;
+      const dcs = getComputedStyle(dcap);
+      const frun = { text: dcap.textContent, ...this.runProps({ ...base, ...(dcap.style.fontFamily ? { font: firstFont(dcap.style.fontFamily) } : {}), color: base.color || (hex(dcs.color) !== '111111' ? hex(dcs.color) : undefined) }), size: Math.round(lpx * lines * 0.75 * 2 * 0.86) };
+      const capP = new Paragraph({
+        frame: { type: 'absolute', dropCap: dcap.dataset.mode === 'margin' ? 'margin' : 'drop', lines, wrap: 'around', anchor: { horizontal: 'text', vertical: 'text' }, space: dcap.dataset.dist ? { horizontal: Math.round(Number(dcap.dataset.dist) * 567), vertical: 0 } : undefined },
+        spacing: { before: 0, after: 0, line: Math.round(lpx * lines * PX_TWIP * 0.98), lineRule: LineRuleType.EXACT },
+        children: [new TextRun(frun)],
+      });
+      const prevSkip = this._skip; this._skip = new Set([...(prevSkip || []), dcap]);
+      const main = await this.paragraph(el);
+      this._skip = prevSkip;
+      return [capP, main];
+    }
     if (el.classList?.contains('toc')) {
       const out = [];
       for (const l of el.querySelectorAll('.toc-h, .toc-l')) {
@@ -446,6 +490,7 @@ export async function htmlToDocx(editorEl, settings) {
   const b = new Builder(settings);
   const pg = settings.page;
   const contentW = pg.w - pg.ml - pg.mr;
+  b.contentW = contentW;
   // Cada bloque en columnas (div.cols) se vuelve una sección continua con su número de columnas.
   const groups = [{ cols: 1, children: [] }];
   for (const el of editorEl.children) {
