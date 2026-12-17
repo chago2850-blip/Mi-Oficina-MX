@@ -15,13 +15,15 @@ const r2 = (n) => Math.round(n * 100) / 100;
 // texto que toca a la página i (0 = primera)
 export function hfFor(kind, i) {
   const s = C.state;
+  // encabezado o pie propio de la sección (no vinculado al anterior)
+  const own = s.pageSecHF?.[i]?.[kind]; if (own != null) return own;
   if (s.hfFirst && i === 0) return s[`${kind}First`] ?? '';
   if (s.hfOddEven && (i + 1) % 2 === 0) return s[`${kind}Even`] ?? s[kind] ?? '';
   return s[kind] || '';
 }
 export function hfTokens(tpl, i, n) {
   const props = C.shell?.docProps?.() || {};
-  return String(tpl || '').replace(/\{pagina\}/gi, String(i + 1 + ((C.state.firstPageNum || 1) - 1))).replace(/\{paginas\}/gi, String(n))
+  return String(tpl || '').replace(/\{pagina\}/gi, String(C.state.pageLabels?.[i] ?? i + 1 + ((C.state.firstPageNum || 1) - 1))).replace(/\{paginas\}/gi, String(n))
     .replace(/\{fecha\}/gi, fmtDate(new Date(), 'dd/MM/yyyy')).replace(/\{titulo\}/gi, props.title || C.shell?.doc?.name?.replace(/\.[^.]+$/, '') || '')
     .replace(/\{autor\}/gi, props.author || '').replace(/\{archivo\}/gi, C.shell?.doc?.name || '');
 }
@@ -78,8 +80,8 @@ export async function pageBorderDialog() {
   C.state.pageBorder = v('style').value === 'none' ? null : { style: v('style').value, width: Number(v('width').value) || 1, color: v('color').value, space: Math.round(Number(v('space').value) / PX_CM), shadow: v('shadow').checked || undefined };
   C.shell.markDirty(); C.schedulePaginate();
 }
-export function borderNode() {
-  const b = C.state.pageBorder; if (!b) return null; const p = C.state.page; const sp = b.space ?? 18;
+export function borderNode(geo) {
+  const b = C.state.pageBorder; if (!b) return null; const p = geo || C.state.page; const sp = b.space ?? 18;
   return h('div', { class: 'pborder', style: { left: `${Math.max(4, p.ml - sp)}px`, right: `${Math.max(4, p.mr - sp)}px`, top: `${Math.max(4, p.mt - sp)}px`, bottom: `${Math.max(4, p.mb - sp)}px`, border: `${b.width * (b.style === 'double' ? 3 : 1) / 0.75}px ${b.style} ${b.color}`, boxShadow: b.shadow ? '4px 4px 0 rgba(0,0,0,.35)' : '' } });
 }
 
@@ -110,7 +112,7 @@ export function drawLineNumbers() {
     if (!rects.length) { if (L.blank === false) continue; rects = [b.getBoundingClientRect()]; }
     const tops = []; for (const rc of rects) { const y = Math.round(rc.top); if (!tops.some((t2) => Math.abs(t2.y - y) < 3)) tops.push({ y, h: rc.height, x: rc.left }); }
     for (const ln of tops.sort((a, b2) => a.y - b2.y)) {
-      const top = (ln.y - base.top) / z; const page = Math.floor(top / S);
+      const top = (ln.y - base.top) / z; const page = C.state.pageGeo ? Math.max(0, C.state.pageGeo.findLastIndex((g) => g.T <= top)) : Math.floor(top / S);
       if (L.restart === 'page' && page !== lastPage) count = 0; lastPage = page;
       count += 1;
       if (count % L.every) continue;

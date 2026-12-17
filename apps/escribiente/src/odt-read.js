@@ -4,6 +4,8 @@
 import JSZip from 'jszip';
 import { applyMeta, META_ODT } from './meta.js';
 import { sanitize } from './docx-in.js';
+import { attrsFor } from './imagen.js';
+import { ccHtml, dateFmtFromLo } from './controles.js';
 
 const NS = {
   office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0', style: 'urn:oasis:names:tc:opendocument:xmlns:style:1.0',
@@ -46,6 +48,7 @@ function readProps(st) {
     if (A(pp, 'fo', 'break-after') === 'column') flags.colb = true;
     if (A(pp, 'fo', 'break-before') === 'column') flags.colbb = true;
     if (A(pp, 'fo', 'widows') === '0' || A(pp, 'fo', 'orphans') === '0') flags.widow = '0';
+    const dcp = kid(pp, 'drop-cap'); if (dcp && Number(A(dcp, 'style', 'lines')) > 1) flags.dropcap = { lines: Number(A(dcp, 'style', 'lines')), len: Math.max(1, Number(A(dcp, 'style', 'length')) || 1) };
     const tabs = kid(pp, 'tab-stops');
     // en ODF la posición se mide desde la sangría izquierda del párrafo
     const mlPx = lenToPx(A(pp, 'fo', 'margin-left') || '0');
@@ -184,6 +187,20 @@ export async function readOdt(bytes) {
           out += c || st.flags.hidden || cid ? `<span${st.flags.hidden ? ' class="hidden-text"' : ''}${cid ? ` data-cstyle="${esc(cid)}"` : ''}${c ? ` style="${c}"` : ''}>${inner}</span>` : inner;
           break;
         }
+        case 'content-control': {
+          const L = (k) => n.getAttributeNS('urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0', k) ?? n.getAttribute(`loext:${k}`);
+          const at = { cc: L('checkbox') === 'true' ? 'check' : L('dropdown') === 'true' ? 'drop' : L('combobox') === 'true' ? 'combo' : L('date') === 'true' ? 'date' : L('plain-text') === 'true' ? 'text' : 'rich' };
+          if (L('alias')) at.title = L('alias'); if (L('tag')) at.tag = L('tag');
+          const lk = { sdtLocked: 'sdt', contentLocked: 'content', sdtContentLocked: 'both' }[L('lock')]; if (lk) at.lock = lk;
+          if (L('showing-place-holder') === 'true' && at.cc !== 'check') at.empty = '1';
+          const lis = [...n.children].filter((c) => c.localName === 'list-item');
+          if (at.cc === 'drop' || at.cc === 'combo' || lis.length) { at.items = JSON.stringify(lis.map((c) => { const L2 = (k) => c.getAttributeNS('urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0', k) ?? c.getAttribute(`loext:${k}`); const v = L2('value') ?? ''; return [L2('display-text') ?? v, v]; })); if (at.cc === 'rich') at.cc = 'drop'; }
+          if (at.cc === 'date') { at.fmt = dateFmtFromLo(L('date-format')); if (L('current-date')) at.date = L('current-date').slice(0, 10); }
+          if (at.cc === 'check') at.checked = L('checked') === 'true' ? '1' : '0';
+          lis.forEach((c) => c.remove());
+          out += ccHtml(at, await inline(n, base));
+          break;
+        }
         case 'a': out += `<a href="${esc(A(n, 'xlink', 'href') || '')}">${await inline(n, base)}</a>`; break;
         // campos
         case 'date': case 'time': { const fmt = dateFmts.get(A(n, 'style', 'data-style-name')); out += fld(ln, n.textContent, { fmt: fmt || (ln === 'date' ? 'dd/MM/yyyy' : 'HH:mm'), fixed: A(n, 'text', 'fixed') === 'true' ? '1' : undefined }); break; }
@@ -248,11 +265,17 @@ export async function readOdt(bytes) {
       const src = await media(A(im, 'xlink', 'href')); if (!src) return '';
       const fst = resolve('graphic', A(n, 'draw', 'style-name'));
       const gs = styles.get(`graphic:${A(n, 'draw', 'style-name')}`)?.el; const gp = gs && kid(gs, 'graphic-properties');
-      const wrap = A(gp, 'style', 'wrap'); const hp = A(gp, 'style', 'horizontal-pos');
-      let style = '';
-      if (A(n, 'text', 'anchor-type') !== 'as-char' && (wrap === 'right' || wrap === 'parallel' || wrap === 'dynamic' || wrap === 'left')) style = hp === 'right' ? 'float:right;margin:0 0 6pt 9pt' : 'float:left;margin:0 9pt 6pt 0';
+      const wrap = A(gp, 'style', 'wrap'); const hp = A(gp, 'style', 'horizontal-pos'); const rt = A(gp, 'style', 'run-through');
       void fst;
-      return `<img src="${src}"${w ? ` width="${w}"` : ''}${hh ? ` height="${hh}"` : ''} alt="${esc(n.getElementsByTagNameNS(NS.svg, 'desc')[0]?.textContent || '')}"${style ? ` style="${style}"` : ''}>`;
+      const d = {};
+      if (A(n, 'text', 'anchor-type') !== 'as-char') {
+        const pos = hp === 'right' ? 'right' : hp === 'center' ? 'center' : 'left';
+        if (wrap === 'run-through') { d.wrap = rt === 'background' ? 'behind' : 'front'; d.pos = pos === 'right' ? 'right' : 'left'; const sx = Math.round(lenToPx(A(n, 'svg', 'x')) || 0), sy = Math.round(lenToPx(A(n, 'svg', 'y')) || 0); if (hp === 'from-left' && sx) d.dx = String(sx); if (sy) d.dy = String(sy); }
+        else if (wrap === 'none') { d.wrap = 'topbottom'; d.pos = pos; }
+        else if (wrap === 'right' || wrap === 'parallel' || wrap === 'dynamic' || wrap === 'left' || wrap === 'biggest') { d.wrap = wrap === 'dynamic' ? 'tight' : 'square'; d.pos = pos === 'center' ? 'left' : pos; }
+      }
+      const desc = n.getElementsByTagNameNS(NS.svg, 'desc')[0]?.textContent || ''; const ttl = n.getElementsByTagNameNS(NS.svg, 'title')[0]?.textContent || '';
+      return `<img src="${src}"${w ? ` width="${w}"` : ''}${hh ? ` height="${hh}"` : ''} alt="${esc(desc)}"${ttl ? ` title="${esc(ttl)}"` : ''}${attrsFor(d, w, hh)}>`;
     }
     return '';
   };
@@ -288,10 +311,14 @@ export async function readOdt(bytes) {
     let boxes = '';
     inner = inner.replace(/([\s\S]*?)/g, (m, b) => { boxes += b; return ''; });
     if (!inner.replace(/<a id="[^"]*" class="bm"><\/a>/g, '').trim()) inner += '<br>';
+    if (st.flags.dropcap) { const dc = st.flags.dropcap; inner = inner.replace(/^((?:<[^>]+>)*)([^<]+)/, (m0, tags, txt) => { const ch = [...txt]; const k = Math.min(dc.len, ch.length); return `${tags}<span class="dropcap" data-mode="drop" data-lines="${dc.lines}" style="--dcl:${dc.lines}">${ch.slice(0, k).join('')}</span>${ch.slice(k).join('')}`; }); }
     let html = `<${tag}${cls ? ` class="${cls}"` : ''}${css ? ` style="${css}"` : ''}${data.length ? ` ${data.join(' ')}` : ''}>${inner}</${tag}>`;
     if (st.flags.pba) html += '<div class="pb" contenteditable="false"></div>';
     if (st.flags.colbb) html = html.replace(/^(<[^>]+>)/, '$1<span class="cbk" contenteditable="false"></span>');
     if (st.flags.colb) html = html.replace(new RegExp(`</${tag}>$`), `<span class="cbk" contenteditable="false"></span></${tag}>`);
+    // estilo de página propio (salto de sección): marca para convertirla después en un div.pb.sb
+    const own = styles.get(`paragraph:${A(n, 'text', 'style-name')}`)?.el; const mpn = own && A(own, 'style', 'master-page-name');
+    if (mpn) { const pnv = A(kid(own, 'paragraph-properties'), 'style', 'page-number'); html = `\uE006${mpn}\u0001${pnv && pnv !== 'auto' ? Number(pnv) : ''}\uE007${html}`; }
     return { html: html + boxes, pbb: st.flags.pbb, listStyle: st.listStyle };
   };
   const listHtml = async (l, styleName, level) => {
@@ -383,6 +410,8 @@ export async function readOdt(bytes) {
     if (ln === 'section') {
       const sst = styles.get(`section:${A(n, 'text', 'style-name')}`)?.el; const cn = Number(A(sst?.getElementsByTagNameNS(NS.style, 'columns')[0], 'fo', 'column-count') || 1);
       let o = ''; for (const c of n.children) o += await block(c);
+      const snm = A(n, 'text', 'name') || '';
+      if (/^SeccionContinua\d+/.test(snm)) { const st0 = /inicio=(\d+)/.exec(snm); const f0 = /formato=(\w+)/.exec(snm); return `<div class="pb sb" contenteditable="false" data-type="cont"${st0 ? ` data-start="${st0[1]}"` : ''}${f0 ? ` data-fmt="${f0[1]}"` : ''}></div>${o}`; }
       return cn > 1 ? `<div class="cols" data-n="${cn}" style="column-count:${cn}">${o}</div>` : o;
     }
     if (ln === 'table-of-content' || ln === 'alphabetical-index' || ln === 'illustration-index' || ln === 'table-index' || ln === 'bibliography' || ln === 'user-index' || ln === 'object-index') { const b = n.getElementsByTagNameNS(NS.text, 'index-body')[0]; let o = ''; if (b) for (const c of b.children) o += await block(c); return o; }
@@ -398,19 +427,28 @@ export async function readOdt(bytes) {
   html = html.replace(/\uE002[^\uE003]*\uE003/g, '').replace(/^\uE0FF/, '').replace(//g, '<div class="pb" contenteditable="false"></div>');
   // página, encabezado y pie del estilo de página principal
   let page = null; let header = ''; let footer = '';
-  const mp = stylesDoc?.getElementsByTagNameNS(NS.style, 'master-page')[0];
-  const plName = A(mp, 'style', 'page-layout-name');
-  const pl = [...(stylesDoc?.getElementsByTagNameNS(NS.style, 'page-layout') || [])].find((x) => A(x, 'style', 'name') === plName) || stylesDoc?.getElementsByTagNameNS(NS.style, 'page-layout')[0];
-  const plp = pl && kid(pl, 'page-layout-properties');
-  if (plp && A(plp, 'fo', 'page-width')) {
-    const w = Math.round(lenToPx(A(plp, 'fo', 'page-width'))), hgt = Math.round(lenToPx(A(plp, 'fo', 'page-height')));
-    const m = (k) => lenToPx(A(plp, 'fo', k) || A(plp, 'fo', 'margin') || '2cm');
+  const masters = [...(stylesDoc?.getElementsByTagNameNS(NS.style, 'master-page') || [])];
+  const masterBy = (nm) => masters.find((x) => A(x, 'style', 'name') === nm || A(x, 'style', 'display-name') === nm);
+  // el primer párrafo puede llevar el estilo de página de la primera sección
+  const lead = /^\uE006([^\u0001]*)\u0001(\d*)\uE007/.exec(html);
+  const mp = (lead && masterBy(lead[1])) || masters[0];
+  const layoutOf = (m) => { const nm = A(m, 'style', 'page-layout-name'); return [...(stylesDoc?.getElementsByTagNameNS(NS.style, 'page-layout') || [])].find((x) => A(x, 'style', 'name') === nm) || stylesDoc?.getElementsByTagNameNS(NS.style, 'page-layout')[0]; };
+  const geoOf = (m) => {
+    const pl2 = m && layoutOf(m); const p2 = pl2 && kid(pl2, 'page-layout-properties');
+    if (!p2 || !A(p2, 'fo', 'page-width')) return null;
+    const w = Math.round(lenToPx(A(p2, 'fo', 'page-width'))), hgt = Math.round(lenToPx(A(p2, 'fo', 'page-height')));
+    const mm = (k) => lenToPx(A(p2, 'fo', k) || A(p2, 'fo', 'margin') || '2cm');
     // en ODF el encabezado ocupa parte del margen: se suma su altura
-    const hh = pl && kid(pl, 'header-style') && kid(kid(pl, 'header-style'), 'header-footer-properties');
-    const fh = pl && kid(pl, 'footer-style') && kid(kid(pl, 'footer-style'), 'header-footer-properties');
+    const hh = kid(pl2, 'header-style') && kid(kid(pl2, 'header-style'), 'header-footer-properties');
+    const fh = kid(pl2, 'footer-style') && kid(kid(pl2, 'footer-style'), 'header-footer-properties');
     const extra = (x) => (x ? lenToPx(A(x, 'fo', 'min-height') || '0') + lenToPx(A(x, 'fo', 'margin-bottom') || A(x, 'fo', 'margin-top') || '0') : 0);
-    page = { w, h: hgt, mt: Math.round(m('margin-top') + (mp && kid(mp, 'header') ? extra(hh) : 0)), mb: Math.round(m('margin-bottom') + (mp && kid(mp, 'footer') ? extra(fh) : 0)), ml: Math.round(m('margin-left')), mr: Math.round(m('margin-right')), landscape: w > hgt };
-  }
+    return { w, h: hgt, mt: Math.round(mm('margin-top') + (kid(m, 'header') ? extra(hh) : 0)), mb: Math.round(mm('margin-bottom') + (kid(m, 'footer') ? extra(fh) : 0)), ml: Math.round(mm('margin-left')), mr: Math.round(mm('margin-right')), landscape: w > hgt };
+  };
+  const NUMF_IN = { 1: 'decimal', i: 'lowerRoman', I: 'upperRoman', a: 'lowerLetter', A: 'upperLetter' };
+  const fmtOfM = (m) => { const p2 = m && kid(layoutOf(m), 'page-layout-properties'); return NUMF_IN[A(p2, 'style', 'num-format') || '1'] || 'decimal'; };
+  const pl = mp && layoutOf(mp);
+  const plp = pl && kid(pl, 'page-layout-properties');
+  page = geoOf(mp);
   const hfText = (el) => {
     if (!el) return '';
     const lines = [];
@@ -426,10 +464,30 @@ export async function readOdt(bytes) {
   const extraPage = {};
   if (mp) {
     header = hfText(kid(mp, 'header')); footer = hfText(kid(mp, 'footer'));
+    if (fmtOfM(mp) !== 'decimal') extraPage.pageNumFmt = fmtOfM(mp);
+    if (lead?.[2]) extraPage.firstPageNum = Number(lead[2]);
+    // cada párrafo con otro estilo de página empieza una sección nueva
+    let effH = header; let effF = footer; let effFmt = fmtOfM(mp); let prevM = mp;
+    const esc = (v) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    html = html.replace(/^\uE006[^\uE007]*\uE007/, '').replace(/(<div class="pb" contenteditable="false"><\/div>)?\uE006([^\u0001]*)\u0001(\d*)\uE007/g, (m0, pbk, nm, pnum) => {
+      const m = masterBy(nm); if (!m) return pbk || '';
+      const g = geoOf(m); const h2 = hfText(kid(m, 'header')); const f2 = hfText(kid(m, 'footer')); const fm = fmtOfM(m);
+      if (m === prevM && !pnum) return pbk || '';
+      prevM = m;
+      const type = /-impar$/.test(nm) ? 'odd' : /-par$/.test(nm) ? 'even' : 'next';
+      const at = [`data-type="${type}"`];
+      if (g) at.push(...['w', 'h', 'mt', 'mb', 'ml', 'mr'].map((k) => `data-${k}="${g[k]}"`), `data-land="${g.landscape ? 1 : 0}"`);
+      if (pnum) at.push(`data-start="${pnum}"`);
+      if (fm !== effFmt) { at.push(`data-fmt="${fm}"`); effFmt = fm; }
+      if (h2 !== effH) { at.push(`data-header="${esc(h2)}"`); effH = h2; }
+      if (f2 !== effF) { at.push(`data-footer="${esc(f2)}"`); effF = f2; }
+      return `<div class="pb sb" contenteditable="false" ${at.join(' ')}></div>`;
+    });
     // primera página y páginas pares (izquierdas) distintas
     if (kid(mp, 'header-first') || kid(mp, 'footer-first')) { extraPage.hfFirst = true; extraPage.headerFirst = hfText(kid(mp, 'header-first')); extraPage.footerFirst = hfText(kid(mp, 'footer-first')); }
     if (kid(mp, 'header-left') || kid(mp, 'footer-left')) { extraPage.hfOddEven = true; extraPage.headerEven = hfText(kid(mp, 'header-left')); extraPage.footerEven = hfText(kid(mp, 'footer-left')); }
   }
+  html = html.replace(/\uE006[^\uE007]*\uE007/g, '');
   // borde de página
   if (plp) {
     const bd = A(plp, 'fo', 'border') || A(plp, 'fo', 'border-top');
@@ -449,6 +507,7 @@ export async function readOdt(bytes) {
   const box = document.createElement('div');
   box.innerHTML = sanitize(html || '<p><br></p>');
   let sources = [];
-  try { const mt = await zip.file(META_ODT)?.async('string'); if (mt) ({ sources } = applyMeta(box, JSON.parse(mt), comments, null)); } catch { /* */ }
-  return { html: box.innerHTML || '<p><br></p>', page, header, footer, ...extraPage, defTab, chapnum, styles: Object.fromEntries(usedStyles), footnotes, endnotes, comments, sources, warnings: warn.size ? [`No se pudieron conservar del todo: ${[...warn].join(', ')}`] : [], props: { title: mg('title'), author: mg('creator') || mg('initial-creator', 'meta'), subject: mg('subject'), keywords: mg('keyword', 'meta') } };
+  let protect = null; let design = null;
+  try { const mt = await zip.file(META_ODT)?.async('string'); if (mt) { const mj = JSON.parse(mt); ({ sources } = applyMeta(box, mj, comments, null)); protect = mj.protect || null; design = mj.design || null; if (Array.isArray(mj.ccPh)) box.querySelectorAll('.cc').forEach((c, i) => { if (mj.ccPh[i]) c.dataset.ph = mj.ccPh[i]; }); } } catch { /* */ }
+  return { html: box.innerHTML || '<p><br></p>', page, header, footer, protect, design, ...extraPage, defTab, chapnum, styles: Object.fromEntries(usedStyles), footnotes, endnotes, comments, sources, warnings: warn.size ? [`No se pudieron conservar del todo: ${[...warn].join(', ')}`] : [], props: { title: mg('title'), author: mg('creator') || mg('initial-creator', 'meta'), subject: mg('subject'), keywords: mg('keyword', 'meta') } };
 }
