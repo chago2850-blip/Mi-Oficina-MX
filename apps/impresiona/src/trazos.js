@@ -60,25 +60,30 @@ export function newPath(abs, { closed = false, smooth = false } = {}) {
 let tool = null;
 export const active = () => tool?.kind || null;
 export function cancel() { tool?.layer.remove(); tool = null; }
-export function startTool(kind) {
+export function startTool(kind, opts = {}) {
   cancel();
   const layer = h('div', { class: 'draw-layer', tabindex: -1 });
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'draw-preview'); layer.append(svg);
   const pathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path'); svg.append(pathEl);
   C.stage.append(layer);
-  tool = { kind, layer, pts: [], hover: null, down: false };
+  tool = { kind, layer, pts: [], hover: null, down: false, ink: opts.ink || null, onEsc: opts.onEsc || null };
+  if (opts.ink) { layer.classList.add('ink-layer'); pathEl.setAttribute('style', `stroke:${opts.ink.stroke};stroke-width:${opts.ink.strokeW}px;stroke-opacity:${opts.ink.strokeOpacity ?? 1};fill:none;stroke-linecap:round;stroke-linejoin:round`); }
   const redraw = () => {
     const pts = tool.hover && tool.kind !== 'freehand' ? [...tool.pts, tool.hover] : tool.pts;
     const { w: W, h: H } = C.size(); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     pathEl.setAttribute('d', pts.length ? `M${pts.map((p) => `${f(p[0])} ${f(p[1])}`).join(' L')}${tool.kind === 'polygon' && pts.length > 2 ? ' Z' : ''}` : '');
   };
   const finish = () => {
-    const k = tool.kind; let pts = tool.pts;
-    if (k === 'freehand') pts = simplify(pts, 2);
+    const k = tool.kind; let pts = tool.pts; const ink = tool.ink; const onEsc = tool.onEsc;
+    if (k === 'freehand') pts = simplify(pts, ink ? 1.2 : 2);
     cancel();
-    if (pts.length < 2) return null;
-    const o = newPath(pts, { closed: k === 'polygon' || (k === 'freehand' && Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 12 && pts.length > 3), smooth: k === 'curve' || k === 'freehand' });
-    C.commit(t('Dibujar'), () => C.slide().objects.push(o)); C.select([o.id]);
+    // con la pluma de la pestaña Dibujar se sigue dibujando trazo tras trazo
+    if (pts.length < 2) { if (ink) startTool(k, { ink, onEsc }); return null; }
+    const o = newPath(pts, { closed: !ink && (k === 'polygon' || (k === 'freehand' && Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 12 && pts.length > 3)), smooth: k === 'curve' || k === 'freehand' });
+    if (ink) { o.ink = true; o.style = { ...(o.style || {}), fill: undefined, stroke: ink.stroke, strokeW: ink.strokeW, ...(ink.strokeOpacity != null ? { strokeOpacity: ink.strokeOpacity } : {}) }; }
+    C.commit(t('Dibujar'), () => C.slide().objects.push(o));
+    if (ink) { C.renderAll(); startTool(k, { ink, onEsc }); return o; }
+    C.select([o.id]);
     return o;
   };
   tool.finish = finish;
@@ -109,7 +114,7 @@ export function startTool(kind) {
     return null;
   });
   layer.addEventListener('dblclick', (e) => { e.preventDefault(); e.stopPropagation(); if (tool && kind !== 'freehand' && kind !== 'connector') finish(); });
-  layer.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cancel(); } if (e.key === 'Enter') { e.preventDefault(); finish(); } if (e.key === 'Backspace' && tool) { tool.pts.pop(); redraw(); } });
+  layer.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); const oc = tool?.onEsc; cancel(); oc?.(); } if (e.key === 'Enter') { e.preventDefault(); finish(); } if (e.key === 'Backspace' && tool) { tool.pts.pop(); redraw(); } });
   layer.focus();
   return tool;
 }

@@ -20,6 +20,7 @@ Mi Oficina MX se distribuye bajo la **GPL-3.0-or-later**. Incluye estas bibliote
 | [qpdf-wasm](https://github.com/neslinesli93/qpdf-wasm) | Cifrar y comprimir PDF | Apache-2.0 |
 | [Tesseract.js](https://tesseract.projectnaptha.com/) | OCR sin conexión | Apache-2.0 |
 | [Temml](https://temml.org/) | Ecuaciones (LaTeX → MathML) | MIT |
+| [Lucide](https://lucide.dev/) (selección de 203 iconos en `apps/impresiona/src/iconos-data.js`) | Iconos para insertar en Impresiona | ISC |
 | [jsdiff](https://github.com/kpdecker/jsdiff) | Comparar documentos | BSD-3-Clause |
 | [webm-muxer](https://github.com/Vanilagy/webm-muxer) | Exportar presentaciones a video | MIT |
 | [officecrypto-tool](https://github.com/zurmokeeper/officecrypto-tool) (con crypto-js, xml2js y cfb) | Cifrar y abrir archivos de Office con contraseña | MIT · Apache-2.0 (cfb) |
@@ -32,7 +33,7 @@ Mi Oficina MX se distribuye bajo la **GPL-3.0-or-later**. Incluye estas bibliote
 
 **PapelPDF** es del mismo autor y se publicó originalmente bajo MIT; dentro de esta suite se distribuye bajo la GPL-3.0.
 
-Los logotipos, íconos, temas y plantillas de Mi Oficina MX son originales (GPL-3.0). No se usa ningún nombre, ícono, fuente, plantilla ni texto de Microsoft. "Microsoft Office", "Word", "Excel" y "PowerPoint" son marcas de Microsoft Corporation y solo se mencionan para describir la compatibilidad de formatos.
+Los logotipos, íconos de la interfaz, temas y plantillas de Mi Oficina MX son originales (GPL-3.0); los iconos que se insertan en las diapositivas son de Lucide (ISC). No se usa ningún nombre, ícono, fuente, plantilla ni texto de Microsoft. "Microsoft Office", "Word", "Excel" y "PowerPoint" son marcas de Microsoft Corporation y solo se mencionan para describir la compatibilidad de formatos.
 
 ## Fuentes incluidas (`apps/shared/fonts/`)
 

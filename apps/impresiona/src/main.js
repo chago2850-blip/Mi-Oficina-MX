@@ -1,10 +1,10 @@
 // Impresiona — presentaciones de Mi Oficina MX. GPL-3.0-or-later
 import { OfficeShell, h, $, $$, icon, toast, modal, form, dropdown, closeDropdown, esc, api, colorPicker, t, localizeHtml } from '../../shared/office.js';
-import { THEMES, LAYOUTS, themeById, layoutObjects, PLACEHOLDER } from './themes.js';
+import { THEMES, LAYOUTS, themeById, themeOf, layoutObjects, PLACEHOLDER } from './themes.js';
 import { readPptx, writePptx } from './pptx.js';
 import { readCoreProps } from '../../shared/coreprops.js';
 import { CHART_TYPES, parseChartData, chartDataText, chartSvg } from './charts.js';
-import { runShow, runPresenter, runAudience, EXIT_TYPES, PATH_TYPES, buildSteps } from './show.js';
+import { runShow, runPresenter, runAudience, EXIT_TYPES, PATH_TYPES, buildSteps, ShowEngine, pathPoints } from './show.js';
 import * as NV from './navegador.js';
 import * as TZ from './trazos.js';
 import { FONT_NAMES, fontStack, SYSTEM_FONTS, onSystemFonts, addFontOptions } from '../../shared/fuentes.js';
@@ -15,13 +15,18 @@ import { readOdp, writeOdp } from './odp.js';
 import * as OB from './objetos.js';
 import * as DS from './diapositivas.js';
 import * as TBL from './tablas.js';
+import * as RV from './revisar.js';
+import * as TX from './texto.js';
+import * as DZ from './diseno.js';
+import * as AN from './animacion.js';
+import { dataGrid } from '../../escribiente/src/graficos.js';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const FONTS = ['Inter', ...FONT_NAMES.filter((n) => n !== 'Inter')];
 const SIZES = [10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 54, 60, 72, 96];
-const TRANSITIONS = [['none', 'Ninguna'], ['fade', 'Desvanecer'], ['push', 'Empujar'], ['wipe', 'Barrido'], ['cover', 'Cubrir'], ['zoom', 'Zoom'], ['morph', 'Transformación']];
-const ANIMS = [['none', 'Ninguna'], ['appear', 'Aparecer'], ['fade', 'Desvanecer'], ['fly', 'Entrar desde abajo'], ['zoom', 'Acercar'], ['wipe', 'Barrido'], ['fadeOut', 'Salida: desvanecer'], ['flyOut', 'Salida: hacia abajo'], ['zoomOut', 'Salida: alejar'], ['pathRight', 'Trayectoria: derecha'], ['pathLeft', 'Trayectoria: izquierda'], ['pathUp', 'Trayectoria: arriba'], ['pathDown', 'Trayectoria: abajo'], ['pathArc', 'Trayectoria: arco'], ['pathCircle', 'Trayectoria: círculo'], ['pathWave', 'Trayectoria: onda']];
+const TRANSITIONS = AN.TRANS;
+const ANIMS = [['none', 'Ninguna'], ...AN.ENTR, ...AN.EMPH.map(([k, l]) => [k, `Énfasis: ${l.toLowerCase()}`]), ...AN.EXIT.map(([k, l]) => [k, `Salida: ${l.toLowerCase()}`]), ['pathRight', 'Trayectoria: derecha'], ['pathLeft', 'Trayectoria: izquierda'], ['pathUp', 'Trayectoria: arriba'], ['pathDown', 'Trayectoria: abajo'], ['pathArc', 'Trayectoria: arco'], ['pathCircle', 'Trayectoria: círculo'], ['pathWave', 'Trayectoria: onda']];
 const ANIM_NAMES = Object.fromEntries(ANIMS);
 
 // ------------------------------------------------------------------ estado
@@ -36,7 +41,7 @@ const undoStack = [], redoStack = [];
 let masterMode = false, sorterMode = false;
 const slide = () => (masterMode ? (pres.master ||= { objects: [], footer: '', showNumber: false, showDate: false }) : pres.slides[cur]);
 const objById = (id) => slide().objects.find((o) => o.id === id);
-const theme = () => themeById(pres.theme);
+const theme = () => themeOf(pres);
 
 function commit(label, fn) {
   undoStack.push(JSON.stringify({ pres, cur }));
@@ -61,25 +66,30 @@ function objStyle(o, th) {
 function shapeSvg(o, th) { return OB.shapeSvg(o, th); }
 
 // mode: 'edit' | 'thumb' | 'show' | 'print'
-function renderSlide(s, mode = 'thumb') {
+function renderSlide(s, mode = 'thumb', depth = 0) {
   const th = theme();
   const { w: W, h: H } = pres.size;
-  const el = h('div', { class: `slide m-${mode}`, style: { width: `${W}px`, height: `${H}px`, background: s.bgImage ? `center/cover url("${s.bgImage}")` : (s.bg || th.band || th.bg) } });
-  if (!s.bg && !s.bgImage && th.id === 'claro') el.append(h('div', { class: 'deco', style: { background: th.accent } }));
+  const el = h('div', { class: `slide m-${mode}`, style: { width: `${W}px`, height: `${H}px`, background: s.bgImage ? `center/cover url("${s.bgImage}")` : s.bgFx ? DZ.bgCss(s.bgFx) : (s.bg || th.band || th.bg) } });
+  if (!s.bg && !s.bgImage && !s.bgFx && !s.hideMaster && th.id === 'claro') el.append(h('div', { class: 'deco', style: { background: th.accent } }));
   const isMaster = s === pres.master;
-  const master = !isMaster && pres.master ? pres.master : null;
+  const master = !isMaster && !s.hideMaster && pres.master ? pres.master : null;
   if (!isMaster) TZ.updateConnectors(s);
   const list = master ? [...master.objects.map((o) => ({ ...o, __m: true })), ...s.objects] : s.objects;
   for (const o of list) {
     const st = o.style || {};
     const box = h('div', { class: `obj t-${o.type}${o.role ? ` r-${o.role}` : ''}${o.__m ? ' mobj' : ''}`, 'data-id': o.__m ? null : o.id, style: { left: `${o.x}px`, top: `${o.y}px`, width: `${o.w}px`, height: `${o.h}px`, transform: o.rot ? `rotate(${o.rot}deg)` : '' } });
-    if (o.anim && o.anim.type !== 'none' && !EXIT_TYPES.includes(o.anim.type) && !PATH_TYPES.includes(o.anim.type) && mode === 'show' && !o.__m) box.classList.add('anim-wait');
+    if (o.anim && o.anim.type !== 'none' && !EXIT_TYPES.includes(o.anim.type) && !AN.EMPH_TYPES.includes(o.anim.type) && !PATH_TYPES.includes(o.anim.type) && mode === 'show' && !o.__m) box.classList.add('anim-wait');
+    if (mode === 'show' && !o.__m && s.objects.some((x) => x.anim?.trigger === o.id)) box.classList.add('is-trigger');
     if (o.type === 'media') F3.mediaBox(o, mode, box);
     if (o.type === 'camera') F4.cameraBox(o, mode, box);
     if (mode === 'edit' && o.anim && !o.__m) F3.pathPreview(o, box);
     if (o.type === 'chart') box.innerHTML = chartSvg(o, th);
-    if (o.anim && o.anim.type !== 'none' && mode === 'edit') box.append(h('span', { class: 'anim-badge', title: ANIM_NAMES[o.anim.type] }, String(o.anim.order || '')));
+    if (o.anim && o.anim.type !== 'none' && mode === 'edit') box.append(h('span', { class: `anim-badge ab-${AN.classOf(o.anim.type)}${o.anim.trigger ? ' ab-trig' : ''}`, title: ANIM_NAMES[o.anim.type] }, o.anim.trigger ? '⚡' : String(o.anim.order || '')));
     if (o.type === 'image') box.append(h('img', { src: o.src, alt: '', draggable: 'false' }));
+    if (o.type === 'equation') TX.equationBox(o, box, th);
+    if (o.type === 'smartart') box.innerHTML = DZ.smartArtSvg(o);
+    if (o.type === 'icon') DZ.iconBox(o, box, th);
+    if (o.type === 'zoom') DZ.zoomBox(o, box, mode, depth);
     if (o.type === 'shape') box.innerHTML = shapeSvg(o, th);
     if (o.type === 'table') {
       const t = h('table', { class: 'stable', style: { fontSize: `${st.size || 14}pt`, color: th.text } });
@@ -100,6 +110,8 @@ function renderSlide(s, mode = 'thumb') {
       box.append(txt);
     }
     OB.decorate(o, box, mode);
+    DZ.decorateFx(o, box);
+    TX.decorateText(o, box);
     if (o.group && mode === 'edit') box.dataset.group = o.group;
     el.append(box);
   }
@@ -113,6 +125,7 @@ function renderSlide(s, mode = 'thumb') {
   if (mode === 'edit' && pres.grid?.on) { el.classList.add('show-grid'); el.style.setProperty('--grid', `${pres.grid.size || 20}px`); }
   if (isMaster && mode === 'edit') el.append(h('div', { class: 'master-banner' }, 'Patrón: lo que pongas aquí aparece en todas las diapositivas'));
   DS.updateFields(el, s);
+  RV.decorateSlide(el, s, mode);
   return el;
 }
 
@@ -159,6 +172,8 @@ function renderAll() {
   notesEl.value = slide()?.notes || '';
   statusSlide.textContent = masterMode ? 'Vista Patrón' : `Diapositiva ${cur + 1} de ${pres.slides.length}`;
   renderAnimPanel();
+  RV.refresh();
+  if (RV.panelOpen('designer')) DZ.renderIdeas();
   reflect();
 }
 function renderStage() {
@@ -215,6 +230,7 @@ function drawSelection(guides = []) {
     }
     selLayer.append(box);
   }
+  DZ.drawGuides(selLayer, scale);
   for (const g of guides) selLayer.append(h('div', { class: `guide ${g.axis}`, style: g.axis === 'v' ? { left: `${g.v * scale}px` } : { top: `${g.v * scale}px` } }));
 }
 function select(ids, add = false) {
@@ -232,6 +248,7 @@ function onStageDown(e) {
   if (editing) stopEditing();
   const p0 = stagePoint(e);
   if (handle) { if (selObjs().some((o) => o.locked)) return; startTransform(e, handle, p0); return; }
+  if (objEl && slideEl.contains(objEl) && AN.painterActive()) { const a = AN.takePainter(); const id = objEl.dataset.id; commit('Copiar animación', () => { const n = Math.max(0, ...slide().objects.map((o) => o.anim?.order || 0)); objById(id).anim = { ...a, order: n + 1 }; }); shell.ribbon.setOn('animPainter', false); select([id]); return; }
   if (objEl && slideEl.contains(objEl) && OB.painterActive()) { OB.applyPainter(objEl.dataset.id); shell.ribbon.setOn('painter', false); select([objEl.dataset.id]); return; }
   if (objEl && slideEl.contains(objEl)) {
     const id = objEl.dataset.id;
@@ -261,8 +278,9 @@ function onStageDown(e) {
 function snap(o, dx, dy, ids) {
   const { w: W, h: H } = pres.size, th = 6 / scale;
   const others = slide().objects.filter((x) => !ids.has(x.id));
-  const xs = [0, W / 2, W, ...others.flatMap((x) => [x.x, x.x + x.w / 2, x.x + x.w])];
-  const ys = [0, H / 2, H, ...others.flatMap((x) => [x.y, x.y + x.h / 2, x.y + x.h])];
+  const gs = DZ.guideSnaps();
+  const xs = [0, W / 2, W, ...gs.xs, ...others.flatMap((x) => [x.x, x.x + x.w / 2, x.x + x.w])];
+  const ys = [0, H / 2, H, ...gs.ys, ...others.flatMap((x) => [x.y, x.y + x.h / 2, x.y + x.h])];
   const guides = [];
   const best = (cands, vals) => { let b = null; for (const c of cands) for (const v of vals) { const d = c - v.p; if (Math.abs(d) < th && (!b || Math.abs(d) < Math.abs(b.d))) b = { d, c }; } return b; };
   const nx = o.x + dx, ny = o.y + dy;
@@ -331,6 +349,9 @@ function onStageDbl(e) {
   const objEl = e.target.closest('.obj'); if (!objEl) return;
   const o = objById(objEl.dataset.id);
   if (o?.type === 'chart') { editChart(o); return; }
+  if (o?.type === 'equation') { TX.editEquation(o); return; }
+  if (o?.type === 'smartart') { DZ.editSmartArt(o); return; }
+  if (o?.type === 'zoom') { const i = pres.slides.findIndex((x) => x.id === o.target); if (i >= 0) goto(i); return; }
   if (o && (o.type === 'text' || o.type === 'shape' || o.type === 'table')) startEditing(o.id, true, e);
 }
 function startEditing(id, placeCaret = true, ev = null) {
@@ -484,16 +505,36 @@ function insertChart(opts) {
   commit('Gráfico', () => slide().objects.push(o)); select([o.id]);
   return o;
 }
+// Insertar o editar un gráfico con su hoja de datos (como en PowerPoint)
 async function chartDialog(o) {
-  const v = await form(o ? 'Editar gráfico' : 'Insertar gráfico', [
-    { name: 'type', label: 'Tipo', type: 'select', value: o?.chartType || 'column', options: CHART_TYPES },
-    { name: 'title', label: 'Título', value: o?.title || '' },
-    { name: 'data', label: 'Datos (la primera fila son los nombres de las series; la primera columna, las categorías)', type: 'textarea', rows: 7, value: o ? chartDataText(o.data) : 'Categoría,Serie 1,Serie 2\nEne,10,14\nFeb,12,18\nMar,9,20\nAbr,15,22' },
-  ], o ? 'Aplicar' : 'Insertar');
-  return v;
+  const m = o ? { cats: [...(o.data?.cats || [])], series: clone(o.data?.series || []) } : { cats: ['Ene', 'Feb', 'Mar', 'Abr'], series: [{ name: 'Serie 1', values: [10, 12, 9, 15] }, { name: 'Serie 2', values: [14, 18, 20, 22] }] };
+  const type = h('select', { name: 'type' }, ...CHART_TYPES.map(([v, l]) => h('option', { value: v, selected: v === (o?.chartType || 'column') ? true : null }, t(l))));
+  const title = h('input', { name: 'title', value: o?.title || '' });
+  const labels = h('input', { type: 'checkbox', name: 'labels', checked: o?.labels ? true : null });
+  const legend = h('select', { name: 'legend' }, ...[['auto', 'Automática'], ['on', 'Mostrar'], ['off', 'Ocultar']].map(([v, l]) => h('option', { value: v, selected: v === (o?.legend === true ? 'on' : o?.legend === false ? 'off' : 'auto') ? true : null }, t(l))));
+  const g = dataGrid(m);
+  const prev = h('div', { class: 'gx-prev' });
+  const spec = () => ({ chartType: type.value, title: title.value, labels: labels.checked || undefined, legend: legend.value === 'on' ? true : legend.value === 'off' ? false : undefined, data: { cats: m.cats, series: m.series } });
+  const refresh = () => { g.read(); prev.innerHTML = chartSvg(spec(), theme(), 330, 210); };
+  const btn = (label, fn) => h('button', { class: 'btn', type: 'button', onclick: () => { g.read(); fn(); g.build(); refresh(); } }, t(label));
+  const tools = h('div', { class: 'gx-tools' },
+    btn('Agregar categoría', () => { m.cats.push(`${t('Categoría')} ${m.cats.length + 1}`); m.series.forEach((sr) => sr.values.push(null)); }),
+    btn('Quitar categoría', () => { if (m.cats.length > 1) { m.cats.pop(); m.series.forEach((sr) => sr.values.pop()); } }),
+    btn('Agregar serie', () => { m.series.push({ name: `${t('Serie')} ${m.series.length + 1}`, values: m.cats.map(() => null) }); }),
+    btn('Quitar serie', () => { if (m.series.length > 1) m.series.pop(); }),
+    btn('Cambiar filas y columnas', () => { const cats = m.series.map((sr) => sr.name); const series = m.cats.map((c, i) => ({ name: c, values: m.series.map((sr) => sr.values[i]) })); m.cats = cats; m.series = series; }));
+  const body = h('div', { class: 'gx-dlg', oninput: refresh, onchange: refresh },
+    h('div', { class: 'gx-row' }, h('label', { class: 'field' }, h('span', {}, t('Tipo de gráfico')), type), h('label', { class: 'field' }, h('span', {}, t('Título del gráfico')), title), h('label', { class: 'field' }, h('span', {}, t('Leyenda')), legend), h('label', { class: 'chk' }, labels, h('span', {}, t('Etiquetas de datos')))),
+    h('div', { class: 'gx-main' }, h('div', { class: 'gx-data' }, h('p', { class: 'gx-hint' }, t('Escriba o pegue los datos: la primera fila son los nombres de las series y la primera columna, las categorías. En Dispersión (XY), la primera serie son los valores de X.')), h('div', { class: 'gx-scroll' }, g.el), tools), prev));
+  refresh();
+  const ok = await modal({ title: t(o ? 'Editar datos del gráfico' : 'Insertar gráfico'), body, width: '900px', buttons: [{ label: 'Cancelar', value: null }, { label: o ? 'Aceptar' : 'Insertar', value: true, primary: true }] });
+  if (!ok) return null;
+  refresh();
+  if (!m.series.length || !m.cats.length) { toast('El gráfico no tiene datos.'); return null; }
+  return spec();
 }
-async function addChartUI() { const v = await chartDialog(null); if (v) insertChart({ type: v.type, title: v.title, data: v.data }); }
-async function editChart(o) { const v = await chartDialog(o); if (!v) return; commit('Editar gráfico', () => { const t = objById(o.id); t.chartType = v.type; t.title = v.title; t.data = parseChartData(v.data); }); }
+async function addChartUI() { const v = await chartDialog(null); if (v) { const o = insertChart({ type: v.chartType, title: v.title, data: v.data }); commit('Gráfico', () => { const x = objById(o.id); if (v.labels) x.labels = true; if (v.legend != null) x.legend = v.legend; }); } }
+async function editChart(o) { const v = await chartDialog(o); if (!v) return; commit('Editar gráfico', () => { const x = objById(o.id); x.chartType = v.chartType; x.title = v.title; x.data = clone(v.data); if (v.labels) x.labels = true; else delete x.labels; if (v.legend != null) x.legend = v.legend; else delete x.legend; }); }
 
 // ------------------------------------------------------------------ patrón de diapositivas
 function toggleMaster(on = !masterMode) {
@@ -576,7 +617,13 @@ function renderAnimPanel() {
     const start = h('select', {}, ...[['click', 'Al hacer clic'], ['with', 'Con la anterior'], ['after', 'Después de la anterior']].map(([v, l]) => h('option', { value: v, selected: (o.anim.start || 'click') === v ? true : null }, l)));
     const dur = h('input', { type: 'number', step: 0.1, min: 0.1, max: 10, value: o.anim.dur || 0.6, title: 'Duración (s)' });
     const delay = h('input', { type: 'number', step: 0.1, min: 0, max: 30, value: o.anim.delay || 0, title: 'Retraso (s)' });
-    const upd = (patch) => commit('Animación', () => { Object.assign(objById(o.id).anim, patch); });
+    const upd = (patch) => commit('Animación', () => { const a = objById(o.id).anim; Object.assign(a, patch); for (const k of Object.keys(patch)) if (patch[k] === undefined || patch[k] === '') delete a[k]; });
+    const dirs = AN.DIRS[o.anim.type];
+    const dirSel = dirs ? h('select', { title: 'Opciones de efecto' }, ...dirs.map(([v, l]) => h('option', { value: v, selected: (o.anim.dir || AN.defaultDir(o.anim.type)) === v ? true : null }, l))) : null;
+    dirSel?.addEventListener('change', () => upd({ dir: dirSel.value }));
+    const rep = h('select', { title: 'Repetir' }, ...[['1', 'Sin repetir'], ['2', '2 veces'], ['3', '3 veces'], ['5', '5 veces'], ['10', '10 veces']].map(([v, l]) => h('option', { value: v, selected: String(o.anim.repeat || 1) === v ? true : null }, l)));
+    rep.addEventListener('change', () => upd({ repeat: rep.value === '1' ? undefined : Number(rep.value) }));
+    const trig = o.anim.trigger ? objById(o.anim.trigger) : null;
     start.addEventListener('change', () => upd({ start: start.value }));
     dur.addEventListener('change', () => upd({ dur: Number(dur.value) }));
     delay.addEventListener('change', () => upd({ delay: Number(delay.value) }));
@@ -584,6 +631,8 @@ function renderAnimPanel() {
     body.append(h('div', { class: `ap-item${selected.has(o.id) ? ' on' : ''}`, onclick: (e) => { if (e.target.tagName === 'DIV' || e.target.tagName === 'B') select([o.id]); } },
       h('div', { class: 'ap-row' }, h('span', { class: 'anim-num' }, String(k + 1)), h('b', {}, label(o)), h('small', {}, ANIM_NAMES[o.anim.type] || o.anim.type)),
       h('div', { class: 'ap-row' }, start, h('label', {}, 'Dur. ', dur), h('label', {}, 'Ret. ', delay)),
+      h('div', { class: 'ap-row' }, dirSel, rep, o.html ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: o.anim.by === 'para' ? true : null, onchange: (e) => upd({ by: e.target.checked ? 'para' : undefined }) }), 'Por párrafo') : null),
+      trig ? h('div', { class: 'ap-row ap-trig' }, `⚡ ${t('Al hacer clic en')} ${NV.objName(trig, slide().objects.indexOf(trig))}`) : null,
       h('div', { class: 'ap-row end' }, h('button', { class: 'rb sm', title: 'Antes', html: icon('chevronDown', 15).replace('M6 9l6 6 6-6', 'M6 15l6-6 6 6'), onclick: () => move(-1) }), h('button', { class: 'rb sm', title: 'Después', html: icon('chevronDown', 15), onclick: () => move(1) }), h('button', { class: 'rb sm', title: 'Quitar', html: icon('trash', 15), onclick: () => commit('Quitar animación', () => { delete objById(o.id).anim; }) }))));
   });
   body.append(h('button', { class: 'btn', style: { marginTop: '8px' }, onclick: () => present(cur) }, 'Reproducir desde esta diapositiva'));
@@ -631,6 +680,7 @@ function textCmd(cmd, val) {
   }
   return false;
 }
+function syncEditing() { const o = editing && objById(editing); const tin = o && slideEl.querySelector(`[data-id="${editing}"] .tin`); if (o && tin) { o.html = cleanHtml(tin.innerHTML); shell.markDirty(); thumbLater(); } reflect(); }
 function styleObjs(patch) {
   if (!selected.size) { toast('Selecciona primero un objeto.'); return; }
   commit('Formato', () => selObjs().forEach((o) => { o.style = { ...(o.style || {}), ...patch }; for (const k of Object.keys(patch)) if (patch[k] === undefined) delete o.style[k]; }));
@@ -664,7 +714,8 @@ function reflect() {
   const q = (c) => { try { return editing && document.queryCommandState(c); } catch { return false; } };
   rb.setOn('bold', editing ? q('bold') : one?.style?.bold);
   rb.setOn('italic', editing ? q('italic') : one?.style?.italic);
-  rb.setOn('underline', q('underline'));
+  rb.setOn('underline', q('underline')); rb.setOn('strike', q('strikeThrough')); rb.setOn('sup', q('superscript')); rb.setOn('sub', q('subscript'));
+  rb.setOn('justify', editing ? q('justifyFull') : one?.style?.align === 'justify'); rb.setOn('textShadow', !!one?.style?.tshadow);
   const al = one?.style?.align || 'left';
   rb.setOn('alignLeft', al === 'left'); rb.setOn('alignCenter', al === 'center'); rb.setOn('alignRight', al === 'right');
   if (one) { rb.setValue('fontSize', String(one.style?.size || 20)); rb.setValue('fontName', one.style?.font || (one.role === 'title' ? theme().titleFont : theme().bodyFont)); }
@@ -675,6 +726,7 @@ function reflect() {
   rb.setContextual('camera', selObjs().some((o) => o.type === 'camera'));
   rb.setOn('useNarration', pres.useNarration !== false && pres.slides.some((s) => s.narration));
   rb.setOn('useTimings', pres.useTimings !== false && pres.slides.some((s) => s.advanceAfter > 0));
+  rb.setOn('advClick', !slide()?.noClick); rb.setOn('animPainter', AN.painterActive());
   $$('.themegal .gi').forEach((g) => g.classList.toggle('on', g.dataset.theme === pres.theme));
   $$('.transgal .gi').forEach((g) => g.classList.toggle('on', g.dataset.t === (slide()?.transition?.type || 'none')));
   $$('.animgal .gi').forEach((g) => g.classList.toggle('on', g.dataset.a === (one?.anim?.type || 'none')));
@@ -803,6 +855,7 @@ const adapter = {
 };
 
 async function onCommand(cmd, arg) {
+  if (typeof Element !== 'undefined' && arg instanceof Element) arg = undefined; // los botones de la cinta se pasan a sí mismos
   switch (cmd) {
     case 'undo': return undo();
     case 'redo': return redo();
@@ -898,12 +951,30 @@ async function onCommand(cmd, arg) {
     case 'grow': return applyFontSize(SIZES.find((s) => s > (objById([...selected][0])?.style?.size || 20)) || 96);
     case 'shrink': return applyFontSize([...SIZES].reverse().find((s) => s < (objById([...selected][0])?.style?.size || 20)) || 10);
     case 'textColor': if (!textCmd('foreColor', arg)) styleObjs({ color: arg === 'transparent' ? undefined : arg }); return;
-    case 'fill': return styleObjs({ fill: arg === 'transparent' ? null : arg });
+    case 'fill': if (arg !== 'transparent' && selObjs().length && selObjs().every((o) => o.type === 'icon')) return DZ.recolorIcons(arg); return styleObjs({ fill: arg === 'transparent' ? null : arg });
     case 'stroke': return styleObjs({ stroke: arg === 'transparent' ? null : arg, strokeW: arg === 'transparent' ? 0 : (objById([...selected][0])?.style?.strokeW || 2) });
     case 'front': case 'back': case 'left': case 'hcenter': case 'right': case 'top': case 'vcenter': case 'bottom': return arrange(cmd);
     case 'delete': return deleteSelected();
-    case 'background': return commit('Fondo', () => { slide().bg = arg === 'transparent' ? null : arg; slide().bgImage = null; });
-    case 'bgAll': return commit('Fondo', () => { const bg = slide().bg; pres.slides.forEach((s) => { s.bg = bg; }); });
+    case 'background': return commit('Fondo', () => { slide().bg = arg === 'transparent' ? null : arg; slide().bgImage = null; delete slide().bgFx; });
+    case 'bgAll': return commit('Fondo', () => { const { bg, bgImage, bgFx, hideMaster } = slide(); pres.slides.forEach((s) => { s.bg = bg; s.bgImage = bgImage || null; if (bgFx) s.bgFx = clone(bgFx); else delete s.bgFx; if (hideMaster) s.hideMaster = true; else delete s.hideMaster; }); });
+    // ---- fase 2 de PowerPoint: diseño, ilustraciones, dibujar
+    case 'bgFormat': return DZ.backgroundDialog();
+    case 'designer': return RV.panelOpen('designer') ? RV.closePanel() : DZ.designerPane();
+    case 'smartArt': return DZ.insertSmartArt();
+    case 'icons': return DZ.iconsDialog();
+    case 'zoomSummary': return DZ.zoomDialog('summary');
+    case 'zoomSlide': return DZ.zoomDialog('slide');
+    case 'zoomSection': return DZ.zoomDialog('section');
+    case 'convertSmartArt': return DZ.convertToSmartArt(arg || 'lista');
+    case 'editSmartArt': { const o = selObjs().find((x) => x.type === 'smartart'); return o ? DZ.editSmartArt(o) : toast('Selecciona un SmartArt.'); }
+    case 'eyedropper': return DZ.eyedropper(arg || 'fill');
+    case 'guides': shell.ribbon.setOn('guides', DZ.toggleGuides()); return;
+    case 'inkSelect': DZ.stopInk(); shell.ribbon.setOn('inkSelect', true); setTimeout(() => shell.ribbon.setOn('inkSelect', false), 400); return;
+    case 'inkEraser': return DZ.startEraser();
+    case 'inkClear': return DZ.clearInk(false);
+    case 'inkClearAll': return DZ.clearInk(true);
+    case 'pen0': case 'pen1': case 'pen2': case 'pen3': case 'pen4': case 'pen5': case 'pen6': return DZ.pen(Number(cmd.slice(3)));
+    case 'iconColor': return DZ.recolorIcons(arg);
     case 'size169': return setSize(pres.size.w >= pres.size.h ? 960 : 540, pres.size.w >= pres.size.h ? 540 : 960, { sizeName: 'screen169' });
     case 'size43': return setSize(pres.size.w >= pres.size.h ? 960 : 720, pres.size.w >= pres.size.h ? 720 : 960, { sizeName: 'screen43' });
     case 'slideSize': return slideSizeDialog();
@@ -917,6 +988,15 @@ async function onCommand(cmd, arg) {
     case 'addSection': return addSection();
     case 'renameSection': { let i = cur; while (i > 0 && !pres.slides[i].section) i--; return renameSection(i); }
     case 'animPanel': return toggleAnimPanel();
+    // ---- fase 3 de PowerPoint: animaciones y transiciones
+    case 'previewAnim': return previewAnimations();
+    case 'animPainter': { const o = selObjs().find((x) => x.anim); if (AN.painterActive()) { AN.stopPainter(); shell.ribbon.setOn('animPainter', false); return; } if (AN.startPainter(o)) shell.ribbon.setOn('animPainter', true); return; }
+    case 'animStart': return commit('Inicio', () => selObjs().forEach((o) => { if (o.anim) o.anim.start = arg; }));
+    case 'animDur': { const o = selObjs().find((x) => x.anim); if (!o) { toast('Selecciona un objeto animado.'); return; } const v = await form('Intervalos', [{ name: 'dur', label: 'Duración (segundos)', type: 'number', step: 0.1, min: 0.1, max: 30, value: o.anim.dur || 0.6 }, { name: 'delay', label: 'Retraso (segundos)', type: 'number', step: 0.1, min: 0, max: 60, value: o.anim.delay || 0 }]); if (v) commit('Intervalos', () => selObjs().forEach((x) => { if (x.anim) { x.anim.dur = Number(v.dur); x.anim.delay = Number(v.delay); } })); return; }
+    case 'animEarlier': case 'animLater': { const o = selObjs().find((x) => x.anim && !x.anim.trigger); if (!o) return; const list = slide().objects.filter((x) => x.anim && x.anim.type !== 'none' && !x.anim.trigger).sort((a, b) => (a.anim.order || 0) - (b.anim.order || 0)); const k = list.indexOf(o); const j = k + (cmd === 'animEarlier' ? -1 : 1); if (j < 0 || j >= list.length) return; commit('Orden', () => { const a = objById(list[k].id).anim, b = objById(list[j].id).anim; [a.order, b.order] = [b.order, a.order]; }); return; }
+    case 'transDir': return commit('Opciones de efecto', () => { slide().transition = { ...(slide().transition || { type: 'push', dur: 0.6 }), dir: arg }; });
+    case 'advClick': { const v = !slide().noClick; commit('Avanzar', () => { if (v) slide().noClick = true; else delete slide().noClick; }); return; }
+    case 'advAfter': { const v = await form('Avanzar a la diapositiva', [{ name: 's', label: 'Después de (segundos, 0 = no avanzar solo)', type: 'number', step: 0.5, min: 0, max: 3600, value: slide().advanceAfter || 0 }]); if (v) commit('Avanzar', () => { const n = Number(v.s) || 0; if (n > 0) slide().advanceAfter = n; else delete slide().advanceAfter; }); return; }
     case 'presenter': return presenter(cur);
     case 'exportImages': return exportImages();
     case 'exportOdp': return shell.saveAsFormat('odp', 'Presentación ODF');
@@ -924,6 +1004,38 @@ async function onCommand(cmd, arg) {
     case 'zoomOut': fitMode = false; scale = Math.max(0.1, scale / 1.15); fit(); return;
     case 'zoomReset': fitMode = true; fit(); return;
     case 'find': case 'findText': return findText(arg);
+    // ---- fase 1 (PowerPoint): Fuente y Párrafo
+    case 'sup': return TX.supSub('sup');
+    case 'sub': return TX.supSub('sub');
+    case 'highlight': return TX.highlight(arg || '#FFFF00');
+    case 'clearFormat': return TX.clearFormat();
+    case 'textShadow': return TX.toggleTextShadow();
+    case 'justify': if (!textCmd('justifyFull')) styleObjs({ align: 'justify' }); return;
+    case 'indent': return TX.indent(true);
+    case 'outdent': return TX.indent(false);
+    case 'charSpacing': return TX.setSpacing(Number(arg) || 0);
+    case 'changeCase': return TX.changeCase(arg || 'upper');
+    case 'lineSpacing': return styleObjs({ lineH: Number(arg) && Math.abs(Number(arg) - 1.2) > 0.001 ? Number(arg) : undefined });
+    case 'textDirection': return styleObjs({ vert: arg && arg !== 'horz' ? arg : undefined });
+    case 'textCols': return styleObjs({ cols: Number(arg) > 1 ? Number(arg) : undefined });
+    // ---- Insertar: WordArt, símbolos y ecuaciones
+    case 'wordArt': return TX.insertWordArt(Number(arg) || 0);
+    case 'wordArtStyle': return TX.applyWordArt(arg == null ? 0 : Number(arg));
+    case 'symbol': if (arg) return TX.insertSymbol(arg); return;
+    case 'equation': return TX.insertEquation(arg);
+    // ---- Revisar
+    case 'spell': return RV.spelling();
+    case 'thesaurus': return RV.thesaurus(arg);
+    case 'translate': return RV.translate(arg);
+    case 'readAloud': return RV.readAloud();
+    case 'a11yCheck': return RV.panelOpen('a11y') ? RV.closePanel() : RV.accessibilityPane();
+    case 'newComment': return RV.newComment();
+    case 'deleteComment': return RV.deleteComment();
+    case 'deleteAllComments': return RV.deleteAllComments();
+    case 'prevComment': return RV.navComment(-1);
+    case 'nextComment': return RV.navComment(1);
+    case 'showComments': return RV.showComments();
+    case 'wordCount': return RV.wordCount();
     case 'replace': return findText(null, true);
     default: return undefined;
   }
@@ -989,12 +1101,51 @@ function themeGallery() {
 }
 function transGallery() {
   const g = h('div', { class: 'gallery transgal' });
-  TRANSITIONS.forEach(([k, l]) => { const b = h('button', { class: 'gi', 'data-t': k, html: `${icon(k === 'none' ? 'close' : 'transition', 22)}<small>${l}</small>`, style: { alignItems: 'center', minWidth: '74px' } }); b.addEventListener('click', () => { commit('Transición', () => { slide().transition = { type: k, dur: slide().transition?.dur || 0.6 }; }); }); g.append(b); });
+  TRANSITIONS.forEach(([k, l]) => { const b = h('button', { class: 'gi', 'data-t': k, html: `${icon(k === 'none' ? 'close' : 'transition', 22)}<small>${l}</small>`, style: { alignItems: 'center', minWidth: '74px' } }); b.addEventListener('click', () => { commit('Transición', () => { const old = slide().transition || {}; slide().transition = { type: k, dur: old.dur || (k === 'morph' ? 1 : 0.6), ...(AN.TRANS_DIRS[k]?.some(([d]) => d === old.dir) ? { dir: old.dir } : {}) }; }); }); g.append(b); });
   return g;
+}
+function setAnim(k, add = false) {
+  commit('Animación', () => {
+    let n = Math.max(0, ...slide().objects.map((o) => o.anim?.order || 0));
+    selObjs().forEach((o) => {
+      if (k === 'none') { delete o.anim; return; }
+      const keep = o.anim && !add ? o.anim : {};
+      o.anim = { start: 'click', dur: AN.EMPH_TYPES.includes(k) ? 1 : 0.6, delay: 0, ...keep, type: k, order: keep.order || ++n };
+      if (o.anim.dir && !AN.DIRS[k]?.some(([d]) => d === o.anim.dir)) delete o.anim.dir;
+    });
+  });
+}
+// Opciones de efecto: dirección de la animación seleccionada
+function effectOptionsMenu() {
+  const o = selObjs().find((x) => x.anim); if (!o) return [{ label: 'Selecciona un objeto animado', run: () => {} }];
+  const list = AN.DIRS[o.anim.type];
+  const items = list ? list.map(([d, l]) => ({ label: l, icon: (o.anim.dir || AN.defaultDir(o.anim.type)) === d ? 'check' : null, run: () => commit('Opciones de efecto', () => { selObjs().filter((x) => x.anim?.type === o.anim.type).forEach((x) => { x.anim.dir = d; }); }) })) : [{ label: 'Este efecto no tiene opciones de dirección', run: () => {} }];
+  if (o.html) items.push('-', { label: 'Como un objeto', icon: o.anim.by !== 'para' ? 'check' : null, run: () => commit('Secuencia', () => { selObjs().forEach((x) => { if (x.anim) delete x.anim.by; }); }) }, { label: 'Por párrafo', icon: o.anim.by === 'para' ? 'check' : null, run: () => commit('Secuencia', () => { selObjs().forEach((x) => { if (x.anim) x.anim.by = 'para'; }); }) });
+  return items;
+}
+// Desencadenador: al hacer clic en otro objeto de la diapositiva
+function triggerMenu() {
+  const o = selObjs().find((x) => x.anim); if (!o) return [{ label: 'Selecciona un objeto animado', run: () => {} }];
+  const others = slide().objects.filter((x) => x.id !== o.id);
+  return [{ label: 'En la secuencia de clics', icon: !o.anim.trigger ? 'check' : null, run: () => commit('Desencadenador', () => { selObjs().forEach((x) => { if (x.anim) delete x.anim.trigger; }); }) }, '-', { header: 'Al hacer clic en' }, ...others.map((x) => ({ label: NV.objName(x, slide().objects.indexOf(x)), icon: o.anim.trigger === x.id ? 'check' : null, run: () => commit('Desencadenador', () => { selObjs().forEach((y) => { if (y.anim) y.anim.trigger = x.id; }); }) }))];
+}
+// Vista previa de las animaciones de la diapositiva actual, en el área de trabajo
+function previewAnimations() {
+  if (editing) stopEditing();
+  const box = h('div', { class: 'anim-preview' }); stageWrap.append(box);
+  const eng = new ShowEngine(box, { renderSlide, getPres: () => ({ ...pres, slides: [slide()] }), mode: 'preview' });
+  eng.mount(0, { animate: false });
+  const groups = [...eng.steps.groups]; let k = 0; let tmr = 0;
+  const step = () => { if (k >= groups.length) { tmr = setTimeout(close, 900); return; } const g = groups[k++]; eng.play(g); eng.step = k; const len = Math.max(...g.map((o) => (Number(o.anim.delay) || 0) + (Number(o.anim.dur) || 0.6) * Math.max(1, Number(o.anim.repeat) || 1))); tmr = setTimeout(step, len * 1000 + 250); };
+  const close = () => { clearTimeout(tmr); box.remove(); shell.ribbon.setOn('previewAnim', false); };
+  box.addEventListener('click', close);
+  shell.ribbon.setOn('previewAnim', true);
+  tmr = setTimeout(step, 300);
+  window.__preview = { close, groups: groups.length };
 }
 function animGallery() {
   const g = h('div', { class: 'gallery animgal' });
-  ANIMS.forEach(([k, l]) => { const b = h('button', { class: 'gi', 'data-a': k, html: `${icon(k === 'none' ? 'close' : 'animate', 22)}<small>${l}</small>`, style: { alignItems: 'center', minWidth: '74px' } }); b.addEventListener('click', () => { if (!selected.size) { toast('Selecciona un objeto para animarlo.'); return; } commit('Animación', () => { let n = Math.max(0, ...slide().objects.map((o) => o.anim?.order || 0)); selObjs().forEach((o) => { o.anim = k === 'none' ? undefined : { start: 'click', dur: 0.6, delay: 0, ...(o.anim || {}), type: k, order: o.anim?.order || ++n }; }); }); }); g.append(b); });
+  ANIMS.forEach(([k, l]) => { const b = h('button', { class: `gi an-k-${AN.classOf(k) || 'none'}`, 'data-a': k, html: `${icon(k === 'none' ? 'close' : 'animate', 22)}<small>${l}</small>`, style: { alignItems: 'center', minWidth: '74px' } }); b.addEventListener('click', () => { if (!selected.size) { toast('Selecciona un objeto para animarlo.'); return; } setAnim(k); }); g.append(b); });
   return g;
 }
 
@@ -1005,8 +1156,9 @@ const TABS = [
     { label: 'Fuente', items: [{ stack: [
       { row: [{ cmd: 'fontName', label: 'Fuente', select: { options: FONTS.filter((n) => !SYSTEM_FONTS.includes(n)), width: '150px', after: (sl) => addFontOptions(sl, SYSTEM_FONTS) } }, { cmd: 'fontSize', label: 'Tamaño', select: { options: SIZES.map(String), width: '58px' } }, { cmd: 'grow', label: 'Aumentar', icon: 'grow' }, { cmd: 'shrink', label: 'Reducir', icon: 'shrink' }] },
       { row: [{ cmd: 'bold', label: 'Negrita', icon: 'bold' }, { cmd: 'italic', label: 'Cursiva', icon: 'italic' }, { cmd: 'underline', label: 'Subrayado', icon: 'underline' }, { cmd: 'strike', label: 'Tachado', icon: 'strike' }, { cmd: 'textColor', label: 'Color de fuente', icon: 'textColor', color: true, colorValue: '#DC3A63', colorOpts: { allowNone: false } }] },
+      { row: [{ cmd: 'sup', label: 'Superíndice', icon: 'sup' }, { cmd: 'sub', label: 'Subíndice', icon: 'sub' }, { cmd: 'highlight', label: 'Color de resaltado', icon: 'highlight', color: true, colorValue: '#FFFF00', colorOpts: { noneLabel: 'Sin color' } }, { cmd: 'charSpacing', label: 'Espaciado entre caracteres', icon: 'fontLetters', menu: () => TX.spacingMenu() }, { cmd: 'changeCase', label: 'Cambiar mayúsculas y minúsculas', icon: 'changeCase', menu: () => TX.caseMenu() }, { cmd: 'textShadow', label: 'Sombra de texto', icon: 'textFx' }, { cmd: 'clearFormat', label: 'Borrar todo el formato', icon: 'clear' }] },
     ] }] },
-    { label: 'Párrafo', items: [{ stack: [{ row: [{ cmd: 'bullets', label: 'Viñetas', icon: 'bullets' }, { cmd: 'numbers', label: 'Numeración', icon: 'numbers' }] }, { row: [{ cmd: 'alignLeft', label: 'Izquierda', icon: 'alignLeft' }, { cmd: 'alignCenter', label: 'Centrar', icon: 'alignCenter' }, { cmd: 'alignRight', label: 'Derecha', icon: 'alignRight' }] }] }] },
+    { label: 'Párrafo', items: [{ stack: [{ row: [{ cmd: 'bullets', label: 'Viñetas', icon: 'bullets' }, { cmd: 'numbers', label: 'Numeración', icon: 'numbers' }] }, { row: [{ cmd: 'alignLeft', label: 'Izquierda', icon: 'alignLeft' }, { cmd: 'alignCenter', label: 'Centrar', icon: 'alignCenter' }, { cmd: 'alignRight', label: 'Derecha', icon: 'alignRight' }, { cmd: 'justify', label: 'Justificar', icon: 'justify' }] }, { row: [{ cmd: 'outdent', label: 'Disminuir nivel de lista', icon: 'outdent' }, { cmd: 'indent', label: 'Aumentar nivel de lista', icon: 'indent' }, { cmd: 'lineSpacing', label: 'Interlineado', icon: 'lineSpacing', menu: () => TX.lineSpacingMenu(() => OB.textDialog()) }, { cmd: 'textCols', label: 'Columnas', icon: 'columns', menu: () => TX.columnsMenu(() => OB.textDialog()) }] }] }, { stack: [{ cmd: 'textDirection', label: 'Dirección del texto', icon: 'rotate', showLabel: true, menu: () => TX.directionMenu() }, { cmd: 'alignText', label: 'Alinear texto', icon: 'vaMiddle', showLabel: true, menu: () => TX.valignMenu() }] }] },
     { label: 'Dibujo', items: [{ cmd: 'shapes', label: 'Formas', icon: 'star', size: 'lg', menu: shapeMenu }, { cmd: 'arrange', label: 'Organizar', icon: 'front', size: 'lg', menu: arrangeMenu }, { stack: [{ cmd: 'fill', label: 'Relleno', icon: 'fill', color: true, colorValue: '#DC3A63' }, { cmd: 'stroke', label: 'Contorno', icon: 'rect', color: true, colorValue: '#1D2030' }] }] },
     { label: 'Edición', items: [{ stack: [{ cmd: 'find', label: 'Buscar', icon: 'find', showLabel: true }, { cmd: 'replace', label: 'Reemplazar', icon: 'replace', showLabel: true }] }] },
   ] },
@@ -1015,23 +1167,35 @@ const TABS = [
     { label: 'Tablas', items: [{ cmd: 'insertTable', label: 'Tabla', icon: 'table', size: 'lg' }] },
     { label: 'Imágenes', items: [{ cmd: 'insertImage', label: 'Imagen', icon: 'image', size: 'lg' }, { cmd: 'photoAlbum', label: 'Álbum fotográfico', icon: 'slideDup', size: 'lg' }] },
     { label: 'Multimedia', items: [{ cmd: 'insertVideo', label: 'Video', icon: 'present', size: 'lg' }, { cmd: 'insertAudio', label: 'Audio', icon: 'notes', size: 'lg' }, { cmd: 'insertCamera', label: 'Cámara en vivo', icon: 'image', size: 'lg' }] },
-    { label: 'Ilustraciones', items: [{ cmd: 'shapes', label: 'Formas', icon: 'star', size: 'lg', menu: shapeMenu }, { cmd: 'drawMenu', label: 'Líneas y conectores', icon: 'line', size: 'lg', menu: drawMenu }, { cmd: 'chart', label: 'Gráfico', icon: 'chart', size: 'lg' }] },
+    { label: 'Ilustraciones', items: [{ cmd: 'shapes', label: 'Formas', icon: 'star', size: 'lg', menu: shapeMenu }, { cmd: 'drawMenu', label: 'Líneas y conectores', icon: 'line', size: 'lg', menu: drawMenu }, { cmd: 'icons', label: 'Iconos', icon: 'icons', size: 'lg' }, { cmd: 'smartArt', label: 'SmartArt', icon: 'smartart', size: 'lg', split: () => DZ.smartArtMenu() }, { cmd: 'chart', label: 'Gráfico', icon: 'chart', size: 'lg' }] },
+    { label: 'Vínculos y acciones', items: [{ cmd: 'zoomMenu', label: 'Zoom', icon: 'zoomIn', size: 'lg', menu: () => [{ label: 'Zoom de resumen', run: () => onCommand('zoomSummary') }, { label: 'Zoom de sección', run: () => onCommand('zoomSection') }, { label: 'Zoom de diapositiva', run: () => onCommand('zoomSlide') }] }, { cmd: 'actionMenu', label: 'Botones de acción', icon: 'present', size: 'lg', menu: () => DZ.actionMenu() }] },
     { label: 'Encabezado y pie', items: [{ cmd: 'footer', label: 'Pie y número', icon: 'footer', size: 'lg' }] },
-    { label: 'Texto', items: [{ cmd: 'textbox', label: 'Cuadro de texto', icon: 'textbox', size: 'lg' }, { cmd: 'fieldMenu', label: 'Campo', icon: 'func', size: 'lg', menu: () => DS.fieldMenu() }] },
+    { label: 'Texto', items: [{ cmd: 'textbox', label: 'Cuadro de texto', icon: 'textbox', size: 'lg' }, { cmd: 'wordArtMenu', label: 'WordArt', icon: 'textFx', size: 'lg', menu: () => TX.wordArtMenu() }, { cmd: 'fieldMenu', label: 'Campo', icon: 'func', size: 'lg', menu: () => DS.fieldMenu() }] },
+    { label: 'Símbolos', items: [{ cmd: 'equation', label: 'Ecuación', icon: 'func', size: 'lg' }, { cmd: 'symbolMenu', label: 'Símbolo', icon: 'symbol', size: 'lg', menu: () => TX.symbolMenu() }] },
+    { label: 'Comentarios', items: [{ cmd: 'newComment', label: 'Comentario', icon: 'comment', size: 'lg' }] },
     { label: 'Vínculos', items: [{ cmd: 'objLink', label: 'Hipervínculo', icon: 'link', size: 'lg', kbd: 'Ctrl+K' }] },
+  ] },
+  { id: 'draw', label: 'Dibujar', groups: [
+    { label: 'Herramientas de dibujo', items: [{ cmd: 'inkSelect', label: 'Seleccionar', icon: 'cursor', size: 'lg' }, { cmd: 'inkEraser', label: 'Goma de borrar', icon: 'eraser', size: 'lg' }, ...DZ.PENS.map(([n, c], i) => ({ cmd: `pen${i}`, title: n, label: ['Negro', 'Rojo', 'Azul', 'Lápiz', 'Amarillo', 'Verde', 'Rosa'][i], icon: i >= 4 ? 'highlight' : 'pen', size: 'lg', swatch: c }))] },
+    { label: 'Editar', items: [{ cmd: 'inkClear', label: 'Borrar entintado', icon: 'trash', size: 'lg', split: () => [{ label: 'Borrar el entintado de esta diapositiva', run: () => onCommand('inkClear') }, { label: 'Borrar todo el entintado de la presentación', run: () => onCommand('inkClearAll') }] }] },
+    { label: 'Convertir', items: [{ cmd: 'drawFreehand', label: 'Forma libre', icon: 'brush', size: 'lg' }] },
   ] },
   { id: 'design', label: 'Diseño', groups: [
     { label: 'Temas', items: [{ render: themeGallery }] },
-    { label: 'Personalizar', items: [{ cmd: 'size', label: 'Tamaño de diapositiva', icon: 'pageSetup', size: 'lg', menu: sizeMenu }, { cmd: 'background', label: 'Fondo', icon: 'background', size: 'lg', color: true, colorValue: '#FFFFFF', colorOpts: { noneLabel: 'Fondo del tema' } }, { cmd: 'bgAll', label: 'Fondo a todas', icon: 'slideDup', size: 'lg' }] },
+    { label: 'Variantes', items: [{ stack: [{ cmd: 'themeColors', label: 'Colores', icon: 'fill', showLabel: true, menu: () => DZ.colorsMenu() }, { cmd: 'themeFonts', label: 'Fuentes', icon: 'fontLetters', showLabel: true, menu: () => DZ.fontsMenu() }] }] },
+    { label: 'Personalizar', items: [{ cmd: 'size', label: 'Tamaño de diapositiva', icon: 'pageSetup', size: 'lg', menu: sizeMenu }, { cmd: 'bgFormat', label: 'Formato del fondo', icon: 'background', size: 'lg' }, { stack: [{ cmd: 'background', label: 'Color de fondo', icon: 'fill', showLabel: true, color: true, colorValue: '#FFFFFF', colorOpts: { noneLabel: 'Fondo del tema' } }, { cmd: 'bgAll', label: 'Aplicar fondo a todas', icon: 'slideDup', showLabel: true }] }] },
+    { label: 'Diseñador', items: [{ cmd: 'designer', label: 'Ideas de diseño', icon: 'designer', size: 'lg' }] },
   ] },
   { id: 'trans', label: 'Transiciones', groups: [
     { label: 'Vista previa', items: [{ cmd: 'previewTrans', label: 'Vista previa', icon: 'present', size: 'lg' }] },
-    { label: 'Transición a esta diapositiva', items: [{ render: transGallery }] },
-    { label: 'Intervalos', items: [{ cmd: 'transDur', label: 'Duración', icon: 'recover', size: 'lg' }, { cmd: 'applyTransAll', label: 'Aplicar a todas', icon: 'slideDup', size: 'lg' }] },
+    { label: 'Transición a esta diapositiva', items: [{ render: transGallery }, { cmd: 'transDirMenu', label: 'Opciones de efecto', icon: 'settings', size: 'lg', menu: () => { const tr = slide().transition || {}; const l = AN.TRANS_DIRS[tr.type]; return l ? l.map(([d, lb]) => ({ label: lb, icon: (tr.dir || l[0][0]) === d ? 'check' : null, run: () => onCommand('transDir', d) })) : [{ label: 'Esta transición no tiene opciones', run: () => {} }]; } }] },
+    { label: 'Intervalos', items: [{ cmd: 'transDur', label: 'Duración', icon: 'recover', size: 'lg' }, { cmd: 'applyTransAll', label: 'Aplicar a todas', icon: 'slideDup', size: 'lg' }, { stack: [{ cmd: 'advClick', label: 'Al hacer clic con el mouse', icon: 'check', showLabel: true }, { cmd: 'advAfter', label: 'Después de…', icon: 'recover', showLabel: true }] }] },
   ] },
   { id: 'anim', label: 'Animaciones', groups: [
-    { label: 'Animación del objeto (entrada y salida)', items: [{ render: animGallery }] },
-    { label: 'Avanzado', items: [{ cmd: 'animPanel', label: 'Panel de animación', icon: 'layout', size: 'lg' }, { cmd: 'pathDistance', label: 'Distancia de la trayectoria', icon: 'arrow', size: 'lg' }] },
+    { label: 'Vista previa', items: [{ cmd: 'previewAnim', label: 'Vista previa', icon: 'present', size: 'lg' }] },
+    { label: 'Animación (entrada, énfasis, salida y trayectorias)', items: [{ render: animGallery }, { cmd: 'effectOptions', label: 'Opciones de efecto', icon: 'settings', size: 'lg', menu: effectOptionsMenu }] },
+    { label: 'Animación avanzada', items: [{ cmd: 'animPanel', label: 'Panel de animación', icon: 'layout', size: 'lg' }, { stack: [{ cmd: 'animTrigger', label: 'Desencadenar', icon: 'link', showLabel: true, menu: triggerMenu }, { cmd: 'animPainter', label: 'Copiar animación', icon: 'brush', showLabel: true }, { cmd: 'pathDistance', label: 'Distancia de la trayectoria', icon: 'arrow', showLabel: true }] }] },
+    { label: 'Intervalos', items: [{ stack: [{ cmd: 'animStartMenu', label: 'Inicio', icon: 'present', showLabel: true, menu: () => [['click', 'Al hacer clic'], ['with', 'Con la anterior'], ['after', 'Después de la anterior']].map(([v, l]) => ({ label: l, icon: selObjs().find((x) => x.anim)?.anim.start === v || (v === 'click' && !selObjs().find((x) => x.anim)?.anim.start) ? 'check' : null, run: () => onCommand('animStart', v) })) }, { cmd: 'animDur', label: 'Duración y retraso…', icon: 'recover', showLabel: true }] }, { stack: [{ cmd: 'animEarlier', label: 'Mover antes', icon: 'olUp', showLabel: true }, { cmd: 'animLater', label: 'Mover después', icon: 'olDown', showLabel: true }] }] },
   ] },
   { id: 'show', label: 'Presentación', groups: [
     { label: 'Iniciar', items: [{ cmd: 'present', label: 'Desde el principio', icon: 'present', size: 'lg', kbd: 'F5' }, { cmd: 'presentCurrent', label: 'Desde la actual', icon: 'presentCur', size: 'lg', kbd: 'Mayús+F5' }, { cmd: 'presenter', label: 'Vista del moderador', icon: 'notes', size: 'lg', kbd: 'Alt+F5' }] },
@@ -1040,10 +1204,18 @@ const TABS = [
     { label: 'Configurar', items: [{ cmd: 'rehearse', label: 'Ensayar intervalos', icon: 'recover', size: 'lg' }, { stack: [{ cmd: 'useTimings', label: 'Usar intervalos', icon: 'check', showLabel: true }, { cmd: 'clearTimings', label: 'Borrar intervalos', icon: 'trash', showLabel: true }] }] },
     { label: 'Exportar', items: [{ cmd: 'exportImages', label: 'Imágenes PNG', icon: 'image', size: 'lg' }, { cmd: 'exportHtml', label: 'Página web', icon: 'link', size: 'lg' }, { cmd: 'exportVideo', label: 'Video', icon: 'present', size: 'lg' }] },
   ] },
+  { id: 'review', label: 'Revisar', groups: [
+    { label: 'Revisión', items: [{ cmd: 'spell', label: 'Ortografía', icon: 'spell', size: 'lg', kbd: 'F7' }, { cmd: 'thesaurus', label: 'Sinónimos', icon: 'thesaurus', size: 'lg', kbd: 'Mayús+F7' }] },
+    { label: 'Estadísticas', items: [{ cmd: 'wordCount', label: 'Contar palabras', icon: 'words', size: 'lg' }] },
+    { label: 'Accesibilidad', items: [{ cmd: 'a11yCheck', label: 'Comprobar accesibilidad', icon: 'a11y', size: 'lg' }] },
+    { label: 'Voz', items: [{ cmd: 'readAloud', label: 'Leer en voz alta', icon: 'readAloud', size: 'lg' }] },
+    { label: 'Idioma', items: [{ cmd: 'translate', label: 'Traducir', icon: 'translate', size: 'lg' }] },
+    { label: 'Comentarios', items: [{ cmd: 'newComment', label: 'Nuevo comentario', icon: 'comment', size: 'lg' }, { cmd: 'deleteComment', label: 'Eliminar', icon: 'trash', size: 'lg', split: () => [{ label: 'Eliminar comentario', run: () => onCommand('deleteComment') }, { label: 'Eliminar todos los comentarios de la presentación', run: () => onCommand('deleteAllComments') }] }, { stack: [{ cmd: 'prevComment', label: 'Anterior', icon: 'olUp', showLabel: true }, { cmd: 'nextComment', label: 'Siguiente', icon: 'olDown', showLabel: true }, { cmd: 'showComments', label: 'Mostrar comentarios', icon: 'comment', showLabel: true }] }] },
+  ] },
   { id: 'view', label: 'Vista', groups: [
     { label: 'Vistas', items: [{ cmd: 'sorter', label: 'Clasificador', icon: 'columns', size: 'lg' }, { cmd: 'outline', label: 'Esquema', icon: 'bullets', size: 'lg' }, { cmd: 'navigator', label: 'Navegador', icon: 'find', size: 'lg', kbd: 'Ctrl+Mayús+F5' }, { cmd: 'master', label: 'Patrón de diapositivas', icon: 'layout', size: 'lg' }] },
     { label: 'Secciones', items: [{ stack: [{ cmd: 'addSection', label: 'Agregar sección', icon: 'plus', showLabel: true }, { cmd: 'renameSection', label: 'Cambiar nombre', icon: 'textbox', showLabel: true }] }] },
-    { label: 'Cuadrícula', items: [{ stack: [{ cmd: 'grid', label: 'Mostrar cuadrícula', icon: 'table', showLabel: true }, { cmd: 'snapGrid', label: 'Ajustar a la cuadrícula', icon: 'alignObj', showLabel: true }, { cmd: 'gridOpts', label: 'Opciones…', icon: 'pageSetup', showLabel: true }] }] },
+    { label: 'Cuadrícula', items: [{ stack: [{ cmd: 'grid', label: 'Mostrar cuadrícula', icon: 'table', showLabel: true }, { cmd: 'snapGrid', label: 'Ajustar a la cuadrícula', icon: 'alignObj', showLabel: true }, { cmd: 'gridOpts', label: 'Opciones…', icon: 'pageSetup', showLabel: true }] }, { stack: [{ cmd: 'guides', label: 'Guías', icon: 'alignObj', showLabel: true, split: () => DZ.guidesMenu() }] }] },
     { label: 'Zoom', items: [{ cmd: 'zoomReset', label: 'Ajustar', icon: 'zoomIn', size: 'lg' }, { cmd: 'zoomIn', label: 'Acercar', icon: 'zoomIn', size: 'lg' }, { cmd: 'zoomOut', label: 'Alejar', icon: 'zoomOut', size: 'lg' }] },
   ] },
   { id: 'camera', label: 'Cámara', contextual: true, groups: [
@@ -1059,6 +1231,8 @@ const TABS = [
     { label: 'Opciones', items: [{ cmd: 'mediaOptions', label: 'Opciones de reproducción', icon: 'present', size: 'lg' }, { cmd: 'captions', label: 'Subtítulos', icon: 'textbox', size: 'lg' }] },
   ] },
   { id: 'format', label: 'Formato de forma', contextual: true, groups: [
+    { label: 'Insertar formas', items: [{ cmd: 'changeShape', label: 'Cambiar forma', icon: 'star', size: 'lg', menu: () => DZ.changeShapeMenu() }, { cmd: 'convertSmartArtMenu', label: 'Convertir en SmartArt', icon: 'smartart', size: 'lg', menu: () => DZ.convertMenu() }] },
+    { label: 'Estilos rápidos', items: [{ cmd: 'quickStyles', label: 'Estilos de forma', icon: 'fill', size: 'lg', menu: () => DZ.quickStyleMenu() }, { cmd: 'shapeEffects', label: 'Efectos', icon: 'textFx', size: 'lg', menu: () => DZ.effectsMenu() }, { cmd: 'eyedropper', label: 'Cuentagotas', icon: 'eyedropper', size: 'lg', split: () => [{ label: 'Color de relleno', run: () => onCommand('eyedropper', 'fill') }, { label: 'Color de contorno', run: () => onCommand('eyedropper', 'stroke') }, { label: 'Color de fuente', run: () => onCommand('eyedropper', 'text') }] }] },
     { label: 'Estilos', items: [{ cmd: 'fill', label: 'Relleno', icon: 'fill', size: 'lg', color: true, colorValue: '#DC3A63' }, { cmd: 'stroke', label: 'Contorno', icon: 'rect', size: 'lg', color: true, colorValue: '#1D2030' }, { stack: [{ cmd: 'areaDlg', label: 'Área…', icon: 'fill', showLabel: true }, { cmd: 'lineDlg', label: 'Línea…', icon: 'line', showLabel: true }, { cmd: 'textDlg', label: 'Texto…', icon: 'textbox', showLabel: true }] }, { cmd: 'painter', label: 'Clonar formato', icon: 'brush', size: 'lg' }] },
     { label: 'Organizar', items: [{ cmd: 'front', label: 'Al frente', icon: 'front', size: 'lg', split: () => [{ label: 'Traer al frente', run: () => arrange('front') }, { label: 'Traer adelante', kbd: 'Ctrl++', run: () => OB.zStep(1) }] }, { cmd: 'back', label: 'Al fondo', icon: 'back', size: 'lg', split: () => [{ label: 'Enviar al fondo', run: () => arrange('back') }, { label: 'Enviar atrás', kbd: 'Ctrl+-', run: () => OB.zStep(-1) }] }, { cmd: 'align', label: 'Alinear', icon: 'alignObj', size: 'lg', menu: arrangeMenu }, { stack: [{ cmd: 'group', label: 'Agrupar', icon: 'group', showLabel: true }, { cmd: 'ungroup', label: 'Desagrupar', icon: 'close', showLabel: true }, { cmd: 'rotateMenu', label: 'Girar y voltear', icon: 'recover', showLabel: true, menu: rotateMenu }, { cmd: 'duplicateObj', label: 'Duplicar…', icon: 'copy', showLabel: true, kbd: 'Mayús+F3' }] }, { cmd: 'delete', label: 'Eliminar', icon: 'trash', size: 'lg' }] },
     { label: 'Puntos y conectores', items: [{ stack: [{ cmd: 'editPoints', label: 'Editar puntos', icon: 'alignObj', showLabel: true, kbd: 'F8' }, { cmd: 'closeObj', label: 'Cerrar objeto', icon: 'rect', showLabel: true }, { cmd: 'smoothObj', label: 'Suavizar', icon: 'line', showLabel: true }] }, { cmd: 'connKind', label: 'Tipo de conector', icon: 'arrow', size: 'lg', menu: () => [{ label: 'En ángulo', run: () => onCommand('connElbow') }, { label: 'Recto', run: () => onCommand('connStraight') }, { label: 'Curvo', run: () => onCommand('connCurved') }] }] },
@@ -1081,6 +1255,9 @@ DS.init({ getPres: () => pres, cur: () => cur, setCur: (i) => { cur = i; }, slid
 OB.init({ getPres: () => pres, slide: () => slide(), commit, select, selObjs: () => selObjs(), renderAll, cur: () => cur, uid, arrange: (k) => arrange(k, true) });
 F4.init({ getPres: () => pres, slide: () => slide(), commit, select, center, uid, runShow, renderSlide, prepareShow, goto: (i) => goto(Math.min(i, pres.slides.length - 1)) });
 F3.init({ getPres: () => pres, slide: () => slide(), commit, select, center, uid, renderAll, runShow, renderSlide, prepareShow, goto: (i) => goto(Math.min(i, pres.slides.length - 1)), docName: () => shell.doc.name });
+RV.init({ getPres: () => pres, cur: () => cur, goto, slide: () => slide(), commit, select, selObjs: () => selObjs(), renderAll, theme, get shell() { return shell; }, stageWrap: () => stageWrap, uid, stopEditing: () => { if (editing) stopEditing(); }, objName: (o) => NV.objName(o, slide().objects.indexOf(o)), nameDialog: () => NV.nameDialog(), tblOpts: (o) => TBL.opts(o) });
+TX.init({ slide: () => slide(), commit, select, selObjs: () => selObjs(), center, uid, editingId: () => editing, textCmd, tinOf: () => editing && slideEl.querySelector(`[data-id="${editing}"] .tin`), syncEditing, renderAll, styleObjs, theme });
+DZ.init({ getPres: () => pres, cur: () => cur, slide: () => slide(), commit, select, selObjs: () => selObjs(), center, uid, renderSlide, renderAll, theme, goto, newSlide, stopEditing: () => { if (editing) stopEditing(); }, get shell() { return shell; }, stageWrap: () => stageWrap, shapes: () => OB.SHAPES, openPanel: (...a) => RV.openPanel(...a), onCommand: (c, a) => onCommand(c, a), startTool: (k, o) => TZ.startTool(k, o), cancelTool: () => TZ.cancel(), stage: () => stage });
 shell = new OfficeShell({ appId: 'impresiona', appName: 'Impresiona', logo: '../shared/img/impresiona.svg', tabs: TABS, adapter });
 shell.ribbon.onRender = () => setTimeout(reflect, 0);
 buildWorkspace(shell.workspace);
@@ -1094,6 +1271,7 @@ const origFit = fit;
 void origFit;
 makePres('blank'); renderAll();
 shell.start();
-addEventListener('keydown', (e) => { if (e.altKey && e.key === 'F5') { e.preventDefault(); presenter(cur); } });
+addEventListener('keydown', (e) => { if (e.altKey && e.key === 'F5') { e.preventDefault(); presenter(cur); } if (e.key === 'F7' && !$('.modal-back') && !$('.show')) { e.preventDefault(); if (e.shiftKey) RV.thesaurus(); else RV.spelling(); } });
+document.addEventListener('selectionchange', () => TX.saveRange());
 }
-window.__impresiona = { DS, TBL, NV, TZ, theme, get pres() { return pres; }, set pres(p) { pres = p; }, get cur() { return cur; }, F: { insertChart }, F3, F4, presenter, renderAll, present, onCommand, buildPrint, select, startEditing, stopEditing, goto, OB, selected: () => [...selected] };
+window.__impresiona = { RV, TX, DZ, AN, AN_set: (k) => setAnim(k), effectOptionsMenu, triggerMenu, buildSteps, DS, TBL, NV, TZ, theme, get pres() { return pres; }, set pres(p) { pres = p; }, get cur() { return cur; }, F: { insertChart }, F3, F4, presenter, renderAll, present, onCommand, buildPrint, select, startEditing, stopEditing, goto, OB, selected: () => [...selected] };
