@@ -32,6 +32,6 @@ for (const [cat, list] of Object.entries(CATS)) {
     out[cat].push([name, es, inner]);
   }
 }
-const js = `// Iconos de Lucide (https://lucide.dev, licencia ISC) con nombres en español para buscarlos.\n// Archivo generado por scripts/make-iconos.mjs: no se edita a mano.\nexport const ICONS = ${JSON.stringify(out)};\n`;
+const js = `// Iconos de Lucide (https://lucide.dev, licencia ISC) con nombres en español para buscarlos.\n// Copyright (c) Lucide Icons and Contributors. Licencia ISC completa en apps/impresiona/licencias/LUCIDE-LICENSE.txt\n// Archivo generado por scripts/make-iconos.mjs: no se edita a mano.\nexport const ICONS = ${JSON.stringify(out)};\n`;
 fs.writeFileSync(path.join(root, 'apps', 'impresiona', 'src', 'iconos-data.js'), js);
 console.log('iconos:', Object.values(out).reduce((a, l) => a + l.length, 0), 'faltan:', missing.join(' ') || 'ninguno');

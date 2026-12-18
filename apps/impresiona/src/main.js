@@ -1176,7 +1176,7 @@ const TABS = [
     { label: 'Vínculos', items: [{ cmd: 'objLink', label: 'Hipervínculo', icon: 'link', size: 'lg', kbd: 'Ctrl+K' }] },
   ] },
   { id: 'draw', label: 'Dibujar', groups: [
-    { label: 'Herramientas de dibujo', items: [{ cmd: 'inkSelect', label: 'Seleccionar', icon: 'cursor', size: 'lg' }, { cmd: 'inkEraser', label: 'Borrador', icon: 'eraser', size: 'lg' }, ...DZ.PENS.map(([n, c], i) => ({ cmd: `pen${i}`, title: n, label: ['Negro', 'Rojo', 'Azul', 'Lápiz', 'Amarillo', 'Verde', 'Rosa'][i], icon: i >= 4 ? 'highlight' : 'pen', size: 'lg', swatch: c }))] },
+    { label: 'Herramientas de dibujo', items: [{ cmd: 'inkSelect', label: 'Seleccionar', icon: 'cursor', size: 'lg' }, { cmd: 'inkEraser', label: 'Goma de borrar', icon: 'eraser', size: 'lg' }, ...DZ.PENS.map(([n, c], i) => ({ cmd: `pen${i}`, title: n, label: ['Negro', 'Rojo', 'Azul', 'Lápiz', 'Amarillo', 'Verde', 'Rosa'][i], icon: i >= 4 ? 'highlight' : 'pen', size: 'lg', swatch: c }))] },
     { label: 'Editar', items: [{ cmd: 'inkClear', label: 'Borrar entintado', icon: 'trash', size: 'lg', split: () => [{ label: 'Borrar el entintado de esta diapositiva', run: () => onCommand('inkClear') }, { label: 'Borrar todo el entintado de la presentación', run: () => onCommand('inkClearAll') }] }] },
     { label: 'Convertir', items: [{ cmd: 'drawFreehand', label: 'Forma libre', icon: 'brush', size: 'lg' }] },
   ] },
