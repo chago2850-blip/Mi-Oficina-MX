@@ -283,6 +283,89 @@ async function fase2(w) {
   log('.pptx con SmartArt en formas, Zoom con vínculo, fondo degradado, gráfico apilado; .odp con SmartArt; se reabre igual');
 }
 
+async function fase3(w) {
+  await fresh(w);
+  // ---- animaciones de énfasis, entrada con dirección, salida, repetición y por párrafo
+  const a = await addText(w, '<p>Uno</p><p>Dos</p><p>Tres</p>', { x: 60, y: 60, w: 400, h: 200 });
+  const b = await addText(w, 'Botón', { x: 600, y: 60, w: 200, h: 80 });
+  const c = await addText(w, 'Respuesta', { x: 600, y: 300, w: 300, h: 80 });
+  const d = await addText(w, 'Giro', { x: 60, y: 380, w: 200, h: 80 });
+  assert.ok(await P(w, () => { window.__shell.ribbon.show('anim'); const n = ['bounce', 'pulse', 'spin', 'teeter', 'floatOut', 'splitOut'].every((k) => document.querySelector(`.animgal .gi[data-a="${k}"]`)); window.__shell.ribbon.show('home'); return n; }));
+  await P(w, (x) => { const I = window.__impresiona; I.select([x]); I.AN_set('fly'); I.AN_set('fly'); }, a);
+  await P(w, () => { const m = window.__impresiona.effectOptionsMenu(); m.find((x) => x.label === 'Desde la izquierda').run(); });
+  await P(w, () => { const m = window.__impresiona.effectOptionsMenu(); m.find((x) => x.label === 'Por párrafo').run(); });
+  await P(w, (x) => { const I = window.__impresiona; I.select([x]); I.AN_set('spin'); }, d);
+  await P(w, (x) => { const I = window.__impresiona; const o = I.pres.slides[I.cur].objects.find((y) => y.id === x); o.anim.repeat = 2; o.anim.dur = 0.3; I.renderAll(); }, d);
+  // desencadenador: «Respuesta» aparece al hacer clic en «Botón»
+  await P(w, ([x, y]) => { const I = window.__impresiona; I.select([y]); I.AN_set('fade'); const m = I.triggerMenu(); m.find((it) => it.label && it.label.includes('Botón')).run(); }, [b, c]);
+  // copiar animación de A a B
+  await P(w, (x) => { const I = window.__impresiona; I.select([x]); I.onCommand('animPainter'); }, a);
+  const bb = await w.locator(`.slide.m-edit [data-id="${b}"]`).boundingBox();
+  await w.mouse.click(bb.x + 20, bb.y + 20); await wait(200);
+  let s = await slide0(w);
+  const A = s.objects.find((o) => o.id === a).anim; const B = s.objects.find((o) => o.id === b).anim; const Cc = s.objects.find((o) => o.id === c).anim; const D = s.objects.find((o) => o.id === d).anim;
+  assert.equal(A.type, 'fly'); assert.equal(A.dir, 'left'); assert.equal(A.by, 'para');
+  assert.equal(B.type, 'fly'); assert.equal(B.dir, 'left'); assert.ok(B.order > A.order);
+  assert.equal(Cc.trigger, b); assert.equal(D.type, 'spin'); assert.equal(D.repeat, 2);
+  const steps = await P(w, () => { const I = window.__impresiona; return I.buildSteps(I.pres.slides[I.cur]).groups.length; });
+  assert.equal(steps, 3, 'el objeto con desencadenador no entra en la secuencia');
+  assert.equal(await P(w, () => document.querySelectorAll('.slide.m-edit .anim-badge.ab-trig').length), 1);
+  log('Animaciones: entradas nuevas, énfasis, opciones de efecto, por párrafo, repetir, desencadenador y copiar animación');
+  // ---- vista previa en el área de trabajo
+  await P(w, () => window.__impresiona.onCommand('previewAnim'));
+  await w.waitForSelector('.anim-preview .show-layer'); assert.equal(await P(w, () => window.__preview.groups), 3);
+  await P(w, () => window.__preview.close()); assert.ok(await P(w, () => !document.querySelector('.anim-preview')));
+  // ---- transiciones nuevas con dirección y avance automático
+  await P(w, () => { const I = window.__impresiona; I.onCommand('newSlide'); I.onCommand('newSlide'); I.goto(1); });
+  await P(w, () => { window.__shell.ribbon.show('trans'); document.querySelector('.transgal .gi[data-t="cube"]').click(); window.__shell.ribbon.show('home'); });
+  await P(w, () => window.__impresiona.onCommand('transDir', 'left'));
+  await P(w, () => window.__impresiona.onCommand('advClick'));
+  await P(w, () => { const I = window.__impresiona; I.pres.slides[1].advanceAfter = 3; });
+  await P(w, () => { const I = window.__impresiona; I.goto(2); I.pres.slides[2].transition = { type: 'gallery', dur: 1, dir: 'right' }; I.pres.slides[0].transition = { type: 'shape', dur: 0.7 }; I.goto(0); });
+  s = await P(w, () => JSON.parse(JSON.stringify(window.__impresiona.pres.slides[1])));
+  assert.deepEqual([s.transition.type, s.transition.dir, s.noClick, s.advanceAfter], ['cube', 'left', true, 3]);
+  log('Transiciones: Cubo, Galería, Forma, Revelar, Destello… con opciones de efecto; avanzar al hacer clic o después de N segundos');
+  // ---- presentación: énfasis visible desde el inicio, desencadenador, zoom en vivo y vista de diapositivas
+  await P(w, () => window.__impresiona.present(0)); await w.waitForSelector('.show .show-layer'); await wait(400);
+  const vis = (id) => P(w, (x) => { const el = document.querySelector(`.show [data-id="${x}"]`); return !!el && !el.classList.contains('anim-wait') && getComputedStyle(el).visibility !== 'hidden'; }, id);
+  assert.equal(await vis(d), true, 'el énfasis no oculta el objeto'); assert.equal(await vis(c), false); assert.equal(await vis(a), false);
+  await P(w, (x) => document.querySelector(`.show [data-id="${x}"]`).click(), b); await wait(150);
+  assert.equal(await vis(c), true, 'el desencadenador muestra la respuesta');
+  assert.equal(await P(w, () => window.__show.engine.step), 0, 'el clic en el desencadenador no avanza la secuencia');
+  await P(w, () => window.__show.next()); await wait(100); assert.equal(await vis(a), true);
+  assert.ok(await P(w, (x) => document.querySelector(`.show [data-id="${x}"] .tin p`).getAnimations().length > 0, a), 'por párrafo: cada párrafo se anima');
+  await w.keyboard.press('+'); assert.equal(await P(w, () => window.__show.zoom()), 2);
+  await w.keyboard.press('-'); assert.equal(await P(w, () => window.__show.zoom()), 1);
+  await w.keyboard.press('g'); await w.waitForSelector('.show-grid .sg-item');
+  assert.equal(await P(w, () => document.querySelectorAll('.show-grid .sg-item').length), 3);
+  await P(w, () => document.querySelectorAll('.show-grid .sg-item')[2].click()); await wait(200);
+  assert.equal(await P(w, () => window.__show.engine.i), 2); assert.ok(await P(w, () => !document.querySelector('.show-grid')));
+  await w.keyboard.press('Control+l'); assert.ok(await P(w, () => document.querySelector('.show').classList.contains('laser')));
+  await P(w, () => window.__show.end()); await wait(200);
+  log('Presentación: énfasis, desencadenadores, zoom en vivo (+/−), vista de todas las diapositivas (G) y atajos Ctrl+L/P/E');
+  // ---- .pptx: animaciones y transiciones de PowerPoint de verdad
+  const z = await saveAndRead(w, 'fase3.pptx');
+  const s1 = await z.file('ppt/slides/slide1.xml').async('string'); const s2 = await z.file('ppt/slides/slide2.xml').async('string'); const s3 = await z.file('ppt/slides/slide3.xml').async('string');
+  assert.doesNotMatch(s1, /name="imp-/);
+  assert.match(s1, /<p:timing>/); assert.match(s1, /nodeType="mainSeq"/); assert.match(s1, /presetClass="entr" presetSubtype="8"/); assert.match(s1, /presetID="8" presetClass="emph"[^>]*repeatCount="2000"/);
+  assert.match(s1, /nodeType="interactiveSeq"/); assert.match(s1, /<p:circle\/>/);
+  assert.match(s2, /advClick="0"/); assert.match(s2, /advTm="3000"/); assert.match(s2, /<p14:prism dir="r"\/>/);
+  assert.match(s3, /<p14:gallery dir="l"\/>/);
+  // nombres de verdad en las formas
+  assert.match(s1, /name="Cuadro de texto 1"/);
+  await reopen(w, path.join(out, 'fase3.pptx')); await wait(600);
+  s = await slide0(w); assert.equal(s.objects.find((o) => o.anim?.trigger)?.anim.type, 'fade');
+  if (hasSoffice) {
+    fs.mkdirSync(path.join(out, 'lo3'), { recursive: true });
+    execFileSync('soffice', ['--headless', '--convert-to', 'odp', '--outdir', path.join(out, 'lo3'), path.join(out, 'fase3.pptx')], { stdio: 'ignore' });
+    const zo = await JSZip.loadAsync(fs.readFileSync(path.join(out, 'lo3', 'fase3.odp')));
+    const cx = await zo.file('content.xml').async('string');
+    assert.match(cx, /presentation:node-type="on-click"/, 'LibreOffice lee las animaciones'); assert.match(cx, /presentation:preset-id="ooo-emphasis-spin"/);
+    assert.match(cx, /smil:type="(irisWipe|ellipseWipe)"/, 'LibreOffice lee la transición Forma');
+  }
+  log('.pptx con animaciones (p:timing: entrada, énfasis, desencadenador) y transiciones de PowerPoint (incl. 2010+), que LibreOffice también lee');
+}
+
 try {
   const w = await openApp('impresiona');
   if (!only || only === '1') await fase1(w);

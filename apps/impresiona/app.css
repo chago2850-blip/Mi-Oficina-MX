@@ -343,3 +343,18 @@ body.render-mode .show-stage.aud { display: block; }
 .gx-tools .btn { padding: 3px 8px; font-size: 12px; }
 .gx-hint { font-size: 12px; color: var(--ink-3); margin: 0 0 6px; }
 .gx-prev { border: 1px solid var(--line); border-radius: 8px; background: #fff; display: flex; align-items: center; justify-content: center; min-height: 220px; }
+
+/* ---- fase 3 de PowerPoint: animaciones, desencadenadores, vista de diapositivas y zoom en la presentación */
+.anim-badge.ab-emph { background: #F5C400; } .anim-badge.ab-exit { background: #E5484D; color: #fff; } .anim-badge.ab-path { background: #8E95A8; color: #fff; } .anim-badge.ab-entr { background: #3DB46D; color: #fff; }
+.anim-badge.ab-trig { background: #5B48E8; color: #fff; }
+.animgal .gi.an-k-entr svg { color: #2E9E5B; } .animgal .gi.an-k-emph svg { color: #C99A00; } .animgal .gi.an-k-exit svg { color: #D93B40; } .animgal .gi.an-k-path svg { color: #6B7285; }
+.ap-row.ap-trig { font-size: 12px; color: var(--accent-2, #5B48E8); }
+.ap-row select { max-width: 130px; }
+.show .is-trigger { cursor: pointer; }
+.show.zoomed .show-ctrls { display: none; }
+.show-grid { position: absolute; inset: 0; z-index: 30; background: rgba(16, 18, 28, .94); display: flex; flex-wrap: wrap; align-content: flex-start; gap: 18px; padding: 36px; overflow: auto; }
+.sg-item { background: transparent; border: 2px solid transparent; border-radius: 6px; padding: 4px; cursor: pointer; color: #fff; display: flex; flex-direction: column; align-items: center; gap: 4px; font: 600 13px var(--font); }
+.sg-item .tframe { overflow: hidden; background: #fff; }
+.sg-item:hover, .sg-item.on { border-color: #FFB547; }
+.anim-preview { position: absolute; inset: 0; z-index: 7; background: rgba(240, 241, 246, .96); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.anim-preview .show-layer { position: relative; box-shadow: var(--shadow); overflow: hidden; }

@@ -4,7 +4,7 @@ import { THEMES, LAYOUTS, themeById, themeOf, layoutObjects, PLACEHOLDER } from 
 import { readPptx, writePptx } from './pptx.js';
 import { readCoreProps } from '../../shared/coreprops.js';
 import { CHART_TYPES, parseChartData, chartDataText, chartSvg } from './charts.js';
-import { runShow, runPresenter, runAudience, EXIT_TYPES, PATH_TYPES, buildSteps } from './show.js';
+import { runShow, runPresenter, runAudience, EXIT_TYPES, PATH_TYPES, buildSteps, ShowEngine, pathPoints } from './show.js';
 import * as NV from './navegador.js';
 import * as TZ from './trazos.js';
 import { FONT_NAMES, fontStack, SYSTEM_FONTS, onSystemFonts, addFontOptions } from '../../shared/fuentes.js';
@@ -18,14 +18,15 @@ import * as TBL from './tablas.js';
 import * as RV from './revisar.js';
 import * as TX from './texto.js';
 import * as DZ from './diseno.js';
+import * as AN from './animacion.js';
 import { dataGrid } from '../../escribiente/src/graficos.js';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const FONTS = ['Inter', ...FONT_NAMES.filter((n) => n !== 'Inter')];
 const SIZES = [10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 54, 60, 72, 96];
-const TRANSITIONS = [['none', 'Ninguna'], ['fade', 'Desvanecer'], ['push', 'Empujar'], ['wipe', 'Barrido'], ['cover', 'Cubrir'], ['zoom', 'Zoom'], ['morph', 'Transformación']];
-const ANIMS = [['none', 'Ninguna'], ['appear', 'Aparecer'], ['fade', 'Desvanecer'], ['fly', 'Entrar desde abajo'], ['zoom', 'Acercar'], ['wipe', 'Barrido'], ['fadeOut', 'Salida: desvanecer'], ['flyOut', 'Salida: hacia abajo'], ['zoomOut', 'Salida: alejar'], ['pathRight', 'Trayectoria: derecha'], ['pathLeft', 'Trayectoria: izquierda'], ['pathUp', 'Trayectoria: arriba'], ['pathDown', 'Trayectoria: abajo'], ['pathArc', 'Trayectoria: arco'], ['pathCircle', 'Trayectoria: círculo'], ['pathWave', 'Trayectoria: onda']];
+const TRANSITIONS = AN.TRANS;
+const ANIMS = [['none', 'Ninguna'], ...AN.ENTR, ...AN.EMPH.map(([k, l]) => [k, `Énfasis: ${l.toLowerCase()}`]), ...AN.EXIT.map(([k, l]) => [k, `Salida: ${l.toLowerCase()}`]), ['pathRight', 'Trayectoria: derecha'], ['pathLeft', 'Trayectoria: izquierda'], ['pathUp', 'Trayectoria: arriba'], ['pathDown', 'Trayectoria: abajo'], ['pathArc', 'Trayectoria: arco'], ['pathCircle', 'Trayectoria: círculo'], ['pathWave', 'Trayectoria: onda']];
 const ANIM_NAMES = Object.fromEntries(ANIMS);
 
 // ------------------------------------------------------------------ estado
@@ -77,12 +78,13 @@ function renderSlide(s, mode = 'thumb', depth = 0) {
   for (const o of list) {
     const st = o.style || {};
     const box = h('div', { class: `obj t-${o.type}${o.role ? ` r-${o.role}` : ''}${o.__m ? ' mobj' : ''}`, 'data-id': o.__m ? null : o.id, style: { left: `${o.x}px`, top: `${o.y}px`, width: `${o.w}px`, height: `${o.h}px`, transform: o.rot ? `rotate(${o.rot}deg)` : '' } });
-    if (o.anim && o.anim.type !== 'none' && !EXIT_TYPES.includes(o.anim.type) && !PATH_TYPES.includes(o.anim.type) && mode === 'show' && !o.__m) box.classList.add('anim-wait');
+    if (o.anim && o.anim.type !== 'none' && !EXIT_TYPES.includes(o.anim.type) && !AN.EMPH_TYPES.includes(o.anim.type) && !PATH_TYPES.includes(o.anim.type) && mode === 'show' && !o.__m) box.classList.add('anim-wait');
+    if (mode === 'show' && !o.__m && s.objects.some((x) => x.anim?.trigger === o.id)) box.classList.add('is-trigger');
     if (o.type === 'media') F3.mediaBox(o, mode, box);
     if (o.type === 'camera') F4.cameraBox(o, mode, box);
     if (mode === 'edit' && o.anim && !o.__m) F3.pathPreview(o, box);
     if (o.type === 'chart') box.innerHTML = chartSvg(o, th);
-    if (o.anim && o.anim.type !== 'none' && mode === 'edit') box.append(h('span', { class: 'anim-badge', title: ANIM_NAMES[o.anim.type] }, String(o.anim.order || '')));
+    if (o.anim && o.anim.type !== 'none' && mode === 'edit') box.append(h('span', { class: `anim-badge ab-${AN.classOf(o.anim.type)}${o.anim.trigger ? ' ab-trig' : ''}`, title: ANIM_NAMES[o.anim.type] }, o.anim.trigger ? '⚡' : String(o.anim.order || '')));
     if (o.type === 'image') box.append(h('img', { src: o.src, alt: '', draggable: 'false' }));
     if (o.type === 'equation') TX.equationBox(o, box, th);
     if (o.type === 'smartart') box.innerHTML = DZ.smartArtSvg(o);
@@ -246,6 +248,7 @@ function onStageDown(e) {
   if (editing) stopEditing();
   const p0 = stagePoint(e);
   if (handle) { if (selObjs().some((o) => o.locked)) return; startTransform(e, handle, p0); return; }
+  if (objEl && slideEl.contains(objEl) && AN.painterActive()) { const a = AN.takePainter(); const id = objEl.dataset.id; commit('Copiar animación', () => { const n = Math.max(0, ...slide().objects.map((o) => o.anim?.order || 0)); objById(id).anim = { ...a, order: n + 1 }; }); shell.ribbon.setOn('animPainter', false); select([id]); return; }
   if (objEl && slideEl.contains(objEl) && OB.painterActive()) { OB.applyPainter(objEl.dataset.id); shell.ribbon.setOn('painter', false); select([objEl.dataset.id]); return; }
   if (objEl && slideEl.contains(objEl)) {
     const id = objEl.dataset.id;
@@ -614,7 +617,13 @@ function renderAnimPanel() {
     const start = h('select', {}, ...[['click', 'Al hacer clic'], ['with', 'Con la anterior'], ['after', 'Después de la anterior']].map(([v, l]) => h('option', { value: v, selected: (o.anim.start || 'click') === v ? true : null }, l)));
     const dur = h('input', { type: 'number', step: 0.1, min: 0.1, max: 10, value: o.anim.dur || 0.6, title: 'Duración (s)' });
     const delay = h('input', { type: 'number', step: 0.1, min: 0, max: 30, value: o.anim.delay || 0, title: 'Retraso (s)' });
-    const upd = (patch) => commit('Animación', () => { Object.assign(objById(o.id).anim, patch); });
+    const upd = (patch) => commit('Animación', () => { const a = objById(o.id).anim; Object.assign(a, patch); for (const k of Object.keys(patch)) if (patch[k] === undefined || patch[k] === '') delete a[k]; });
+    const dirs = AN.DIRS[o.anim.type];
+    const dirSel = dirs ? h('select', { title: 'Opciones de efecto' }, ...dirs.map(([v, l]) => h('option', { value: v, selected: (o.anim.dir || AN.defaultDir(o.anim.type)) === v ? true : null }, l))) : null;
+    dirSel?.addEventListener('change', () => upd({ dir: dirSel.value }));
+    const rep = h('select', { title: 'Repetir' }, ...[['1', 'Sin repetir'], ['2', '2 veces'], ['3', '3 veces'], ['5', '5 veces'], ['10', '10 veces']].map(([v, l]) => h('option', { value: v, selected: String(o.anim.repeat || 1) === v ? true : null }, l)));
+    rep.addEventListener('change', () => upd({ repeat: rep.value === '1' ? undefined : Number(rep.value) }));
+    const trig = o.anim.trigger ? objById(o.anim.trigger) : null;
     start.addEventListener('change', () => upd({ start: start.value }));
     dur.addEventListener('change', () => upd({ dur: Number(dur.value) }));
     delay.addEventListener('change', () => upd({ delay: Number(delay.value) }));
@@ -622,6 +631,8 @@ function renderAnimPanel() {
     body.append(h('div', { class: `ap-item${selected.has(o.id) ? ' on' : ''}`, onclick: (e) => { if (e.target.tagName === 'DIV' || e.target.tagName === 'B') select([o.id]); } },
       h('div', { class: 'ap-row' }, h('span', { class: 'anim-num' }, String(k + 1)), h('b', {}, label(o)), h('small', {}, ANIM_NAMES[o.anim.type] || o.anim.type)),
       h('div', { class: 'ap-row' }, start, h('label', {}, 'Dur. ', dur), h('label', {}, 'Ret. ', delay)),
+      h('div', { class: 'ap-row' }, dirSel, rep, o.html ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: o.anim.by === 'para' ? true : null, onchange: (e) => upd({ by: e.target.checked ? 'para' : undefined }) }), 'Por párrafo') : null),
+      trig ? h('div', { class: 'ap-row ap-trig' }, `⚡ ${t('Al hacer clic en')} ${NV.objName(trig, slide().objects.indexOf(trig))}`) : null,
       h('div', { class: 'ap-row end' }, h('button', { class: 'rb sm', title: 'Antes', html: icon('chevronDown', 15).replace('M6 9l6 6 6-6', 'M6 15l6-6 6 6'), onclick: () => move(-1) }), h('button', { class: 'rb sm', title: 'Después', html: icon('chevronDown', 15), onclick: () => move(1) }), h('button', { class: 'rb sm', title: 'Quitar', html: icon('trash', 15), onclick: () => commit('Quitar animación', () => { delete objById(o.id).anim; }) }))));
   });
   body.append(h('button', { class: 'btn', style: { marginTop: '8px' }, onclick: () => present(cur) }, 'Reproducir desde esta diapositiva'));
@@ -715,6 +726,7 @@ function reflect() {
   rb.setContextual('camera', selObjs().some((o) => o.type === 'camera'));
   rb.setOn('useNarration', pres.useNarration !== false && pres.slides.some((s) => s.narration));
   rb.setOn('useTimings', pres.useTimings !== false && pres.slides.some((s) => s.advanceAfter > 0));
+  rb.setOn('advClick', !slide()?.noClick); rb.setOn('animPainter', AN.painterActive());
   $$('.themegal .gi').forEach((g) => g.classList.toggle('on', g.dataset.theme === pres.theme));
   $$('.transgal .gi').forEach((g) => g.classList.toggle('on', g.dataset.t === (slide()?.transition?.type || 'none')));
   $$('.animgal .gi').forEach((g) => g.classList.toggle('on', g.dataset.a === (one?.anim?.type || 'none')));
@@ -976,6 +988,15 @@ async function onCommand(cmd, arg) {
     case 'addSection': return addSection();
     case 'renameSection': { let i = cur; while (i > 0 && !pres.slides[i].section) i--; return renameSection(i); }
     case 'animPanel': return toggleAnimPanel();
+    // ---- fase 3 de PowerPoint: animaciones y transiciones
+    case 'previewAnim': return previewAnimations();
+    case 'animPainter': { const o = selObjs().find((x) => x.anim); if (AN.painterActive()) { AN.stopPainter(); shell.ribbon.setOn('animPainter', false); return; } if (AN.startPainter(o)) shell.ribbon.setOn('animPainter', true); return; }
+    case 'animStart': return commit('Inicio', () => selObjs().forEach((o) => { if (o.anim) o.anim.start = arg; }));
+    case 'animDur': { const o = selObjs().find((x) => x.anim); if (!o) { toast('Selecciona un objeto animado.'); return; } const v = await form('Intervalos', [{ name: 'dur', label: 'Duración (segundos)', type: 'number', step: 0.1, min: 0.1, max: 30, value: o.anim.dur || 0.6 }, { name: 'delay', label: 'Retraso (segundos)', type: 'number', step: 0.1, min: 0, max: 60, value: o.anim.delay || 0 }]); if (v) commit('Intervalos', () => selObjs().forEach((x) => { if (x.anim) { x.anim.dur = Number(v.dur); x.anim.delay = Number(v.delay); } })); return; }
+    case 'animEarlier': case 'animLater': { const o = selObjs().find((x) => x.anim && !x.anim.trigger); if (!o) return; const list = slide().objects.filter((x) => x.anim && x.anim.type !== 'none' && !x.anim.trigger).sort((a, b) => (a.anim.order || 0) - (b.anim.order || 0)); const k = list.indexOf(o); const j = k + (cmd === 'animEarlier' ? -1 : 1); if (j < 0 || j >= list.length) return; commit('Orden', () => { const a = objById(list[k].id).anim, b = objById(list[j].id).anim; [a.order, b.order] = [b.order, a.order]; }); return; }
+    case 'transDir': return commit('Opciones de efecto', () => { slide().transition = { ...(slide().transition || { type: 'push', dur: 0.6 }), dir: arg }; });
+    case 'advClick': { const v = !slide().noClick; commit('Avanzar', () => { if (v) slide().noClick = true; else delete slide().noClick; }); return; }
+    case 'advAfter': { const v = await form('Avanzar a la diapositiva', [{ name: 's', label: 'Después de (segundos, 0 = no avanzar solo)', type: 'number', step: 0.5, min: 0, max: 3600, value: slide().advanceAfter || 0 }]); if (v) commit('Avanzar', () => { const n = Number(v.s) || 0; if (n > 0) slide().advanceAfter = n; else delete slide().advanceAfter; }); return; }
     case 'presenter': return presenter(cur);
     case 'exportImages': return exportImages();
     case 'exportOdp': return shell.saveAsFormat('odp', 'Presentación ODF');
@@ -1080,12 +1101,51 @@ function themeGallery() {
 }
 function transGallery() {
   const g = h('div', { class: 'gallery transgal' });
-  TRANSITIONS.forEach(([k, l]) => { const b = h('button', { class: 'gi', 'data-t': k, html: `${icon(k === 'none' ? 'close' : 'transition', 22)}<small>${l}</small>`, style: { alignItems: 'center', minWidth: '74px' } }); b.addEventListener('click', () => { commit('Transición', () => { slide().transition = { type: k, dur: slide().transition?.dur || 0.6 }; }); }); g.append(b); });
+  TRANSITIONS.forEach(([k, l]) => { const b = h('button', { class: 'gi', 'data-t': k, html: `${icon(k === 'none' ? 'close' : 'transition', 22)}<small>${l}</small>`, style: { alignItems: 'center', minWidth: '74px' } }); b.addEventListener('click', () => { commit('Transición', () => { const old = slide().transition || {}; slide().transition = { type: k, dur: old.dur || (k === 'morph' ? 1 : 0.6), ...(AN.TRANS_DIRS[k]?.some(([d]) => d === old.dir) ? { dir: old.dir } : {}) }; }); }); g.append(b); });
   return g;
+}
+function setAnim(k, add = false) {
+  commit('Animación', () => {
+    let n = Math.max(0, ...slide().objects.map((o) => o.anim?.order || 0));
+    selObjs().forEach((o) => {
+      if (k === 'none') { delete o.anim; return; }
+      const keep = o.anim && !add ? o.anim : {};
+      o.anim = { start: 'click', dur: AN.EMPH_TYPES.includes(k) ? 1 : 0.6, delay: 0, ...keep, type: k, order: keep.order || ++n };
+      if (o.anim.dir && !AN.DIRS[k]?.some(([d]) => d === o.anim.dir)) delete o.anim.dir;
+    });
+  });
+}
+// Opciones de efecto: dirección de la animación seleccionada
+function effectOptionsMenu() {
+  const o = selObjs().find((x) => x.anim); if (!o) return [{ label: 'Selecciona un objeto animado', run: () => {} }];
+  const list = AN.DIRS[o.anim.type];
+  const items = list ? list.map(([d, l]) => ({ label: l, icon: (o.anim.dir || AN.defaultDir(o.anim.type)) === d ? 'check' : null, run: () => commit('Opciones de efecto', () => { selObjs().filter((x) => x.anim?.type === o.anim.type).forEach((x) => { x.anim.dir = d; }); }) })) : [{ label: 'Este efecto no tiene opciones de dirección', run: () => {} }];
+  if (o.html) items.push('-', { label: 'Como un objeto', icon: o.anim.by !== 'para' ? 'check' : null, run: () => commit('Secuencia', () => { selObjs().forEach((x) => { if (x.anim) delete x.anim.by; }); }) }, { label: 'Por párrafo', icon: o.anim.by === 'para' ? 'check' : null, run: () => commit('Secuencia', () => { selObjs().forEach((x) => { if (x.anim) x.anim.by = 'para'; }); }) });
+  return items;
+}
+// Desencadenador: al hacer clic en otro objeto de la diapositiva
+function triggerMenu() {
+  const o = selObjs().find((x) => x.anim); if (!o) return [{ label: 'Selecciona un objeto animado', run: () => {} }];
+  const others = slide().objects.filter((x) => x.id !== o.id);
+  return [{ label: 'En la secuencia de clics', icon: !o.anim.trigger ? 'check' : null, run: () => commit('Desencadenador', () => { selObjs().forEach((x) => { if (x.anim) delete x.anim.trigger; }); }) }, '-', { header: 'Al hacer clic en' }, ...others.map((x) => ({ label: NV.objName(x, slide().objects.indexOf(x)), icon: o.anim.trigger === x.id ? 'check' : null, run: () => commit('Desencadenador', () => { selObjs().forEach((y) => { if (y.anim) y.anim.trigger = x.id; }); }) }))];
+}
+// Vista previa de las animaciones de la diapositiva actual, en el área de trabajo
+function previewAnimations() {
+  if (editing) stopEditing();
+  const box = h('div', { class: 'anim-preview' }); stageWrap.append(box);
+  const eng = new ShowEngine(box, { renderSlide, getPres: () => ({ ...pres, slides: [slide()] }), mode: 'preview' });
+  eng.mount(0, { animate: false });
+  const groups = [...eng.steps.groups]; let k = 0; let tmr = 0;
+  const step = () => { if (k >= groups.length) { tmr = setTimeout(close, 900); return; } const g = groups[k++]; eng.play(g); eng.step = k; const len = Math.max(...g.map((o) => (Number(o.anim.delay) || 0) + (Number(o.anim.dur) || 0.6) * Math.max(1, Number(o.anim.repeat) || 1))); tmr = setTimeout(step, len * 1000 + 250); };
+  const close = () => { clearTimeout(tmr); box.remove(); shell.ribbon.setOn('previewAnim', false); };
+  box.addEventListener('click', close);
+  shell.ribbon.setOn('previewAnim', true);
+  tmr = setTimeout(step, 300);
+  window.__preview = { close, groups: groups.length };
 }
 function animGallery() {
   const g = h('div', { class: 'gallery animgal' });
-  ANIMS.forEach(([k, l]) => { const b = h('button', { class: 'gi', 'data-a': k, html: `${icon(k === 'none' ? 'close' : 'animate', 22)}<small>${l}</small>`, style: { alignItems: 'center', minWidth: '74px' } }); b.addEventListener('click', () => { if (!selected.size) { toast('Selecciona un objeto para animarlo.'); return; } commit('Animación', () => { let n = Math.max(0, ...slide().objects.map((o) => o.anim?.order || 0)); selObjs().forEach((o) => { o.anim = k === 'none' ? undefined : { start: 'click', dur: 0.6, delay: 0, ...(o.anim || {}), type: k, order: o.anim?.order || ++n }; }); }); }); g.append(b); });
+  ANIMS.forEach(([k, l]) => { const b = h('button', { class: `gi an-k-${AN.classOf(k) || 'none'}`, 'data-a': k, html: `${icon(k === 'none' ? 'close' : 'animate', 22)}<small>${l}</small>`, style: { alignItems: 'center', minWidth: '74px' } }); b.addEventListener('click', () => { if (!selected.size) { toast('Selecciona un objeto para animarlo.'); return; } setAnim(k); }); g.append(b); });
   return g;
 }
 
@@ -1128,12 +1188,14 @@ const TABS = [
   ] },
   { id: 'trans', label: 'Transiciones', groups: [
     { label: 'Vista previa', items: [{ cmd: 'previewTrans', label: 'Vista previa', icon: 'present', size: 'lg' }] },
-    { label: 'Transición a esta diapositiva', items: [{ render: transGallery }] },
-    { label: 'Intervalos', items: [{ cmd: 'transDur', label: 'Duración', icon: 'recover', size: 'lg' }, { cmd: 'applyTransAll', label: 'Aplicar a todas', icon: 'slideDup', size: 'lg' }] },
+    { label: 'Transición a esta diapositiva', items: [{ render: transGallery }, { cmd: 'transDirMenu', label: 'Opciones de efecto', icon: 'settings', size: 'lg', menu: () => { const tr = slide().transition || {}; const l = AN.TRANS_DIRS[tr.type]; return l ? l.map(([d, lb]) => ({ label: lb, icon: (tr.dir || l[0][0]) === d ? 'check' : null, run: () => onCommand('transDir', d) })) : [{ label: 'Esta transición no tiene opciones', run: () => {} }]; } }] },
+    { label: 'Intervalos', items: [{ cmd: 'transDur', label: 'Duración', icon: 'recover', size: 'lg' }, { cmd: 'applyTransAll', label: 'Aplicar a todas', icon: 'slideDup', size: 'lg' }, { stack: [{ cmd: 'advClick', label: 'Al hacer clic con el mouse', icon: 'check', showLabel: true }, { cmd: 'advAfter', label: 'Después de…', icon: 'recover', showLabel: true }] }] },
   ] },
   { id: 'anim', label: 'Animaciones', groups: [
-    { label: 'Animación del objeto (entrada y salida)', items: [{ render: animGallery }] },
-    { label: 'Avanzado', items: [{ cmd: 'animPanel', label: 'Panel de animación', icon: 'layout', size: 'lg' }, { cmd: 'pathDistance', label: 'Distancia de la trayectoria', icon: 'arrow', size: 'lg' }] },
+    { label: 'Vista previa', items: [{ cmd: 'previewAnim', label: 'Vista previa', icon: 'present', size: 'lg' }] },
+    { label: 'Animación (entrada, énfasis, salida y trayectorias)', items: [{ render: animGallery }, { cmd: 'effectOptions', label: 'Opciones de efecto', icon: 'settings', size: 'lg', menu: effectOptionsMenu }] },
+    { label: 'Animación avanzada', items: [{ cmd: 'animPanel', label: 'Panel de animación', icon: 'layout', size: 'lg' }, { stack: [{ cmd: 'animTrigger', label: 'Desencadenar', icon: 'link', showLabel: true, menu: triggerMenu }, { cmd: 'animPainter', label: 'Copiar animación', icon: 'brush', showLabel: true }, { cmd: 'pathDistance', label: 'Distancia de la trayectoria', icon: 'arrow', showLabel: true }] }] },
+    { label: 'Intervalos', items: [{ stack: [{ cmd: 'animStartMenu', label: 'Inicio', icon: 'present', showLabel: true, menu: () => [['click', 'Al hacer clic'], ['with', 'Con la anterior'], ['after', 'Después de la anterior']].map(([v, l]) => ({ label: l, icon: selObjs().find((x) => x.anim)?.anim.start === v || (v === 'click' && !selObjs().find((x) => x.anim)?.anim.start) ? 'check' : null, run: () => onCommand('animStart', v) })) }, { cmd: 'animDur', label: 'Duración y retraso…', icon: 'recover', showLabel: true }] }, { stack: [{ cmd: 'animEarlier', label: 'Mover antes', icon: 'olUp', showLabel: true }, { cmd: 'animLater', label: 'Mover después', icon: 'olDown', showLabel: true }] }] },
   ] },
   { id: 'show', label: 'Presentación', groups: [
     { label: 'Iniciar', items: [{ cmd: 'present', label: 'Desde el principio', icon: 'present', size: 'lg', kbd: 'F5' }, { cmd: 'presentCurrent', label: 'Desde la actual', icon: 'presentCur', size: 'lg', kbd: 'Mayús+F5' }, { cmd: 'presenter', label: 'Vista del moderador', icon: 'notes', size: 'lg', kbd: 'Alt+F5' }] },
@@ -1212,4 +1274,4 @@ shell.start();
 addEventListener('keydown', (e) => { if (e.altKey && e.key === 'F5') { e.preventDefault(); presenter(cur); } if (e.key === 'F7' && !$('.modal-back') && !$('.show')) { e.preventDefault(); if (e.shiftKey) RV.thesaurus(); else RV.spelling(); } });
 document.addEventListener('selectionchange', () => TX.saveRange());
 }
-window.__impresiona = { RV, TX, DZ, DS, TBL, NV, TZ, theme, get pres() { return pres; }, set pres(p) { pres = p; }, get cur() { return cur; }, F: { insertChart }, F3, F4, presenter, renderAll, present, onCommand, buildPrint, select, startEditing, stopEditing, goto, OB, selected: () => [...selected] };
+window.__impresiona = { RV, TX, DZ, AN, AN_set: (k) => setAnim(k), effectOptionsMenu, triggerMenu, buildSteps, DS, TBL, NV, TZ, theme, get pres() { return pres; }, set pres(p) { pres = p; }, get cur() { return cur; }, F: { insertChart }, F3, F4, presenter, renderAll, present, onCommand, buildPrint, select, startEditing, stopEditing, goto, OB, selected: () => [...selected] };
