@@ -15,6 +15,8 @@ import { readOdp, writeOdp } from './odp.js';
 import * as OB from './objetos.js';
 import * as DS from './diapositivas.js';
 import * as TBL from './tablas.js';
+import * as RV from './revisar.js';
+import * as TX from './texto.js';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -80,6 +82,7 @@ function renderSlide(s, mode = 'thumb') {
     if (o.type === 'chart') box.innerHTML = chartSvg(o, th);
     if (o.anim && o.anim.type !== 'none' && mode === 'edit') box.append(h('span', { class: 'anim-badge', title: ANIM_NAMES[o.anim.type] }, String(o.anim.order || '')));
     if (o.type === 'image') box.append(h('img', { src: o.src, alt: '', draggable: 'false' }));
+    if (o.type === 'equation') TX.equationBox(o, box, th);
     if (o.type === 'shape') box.innerHTML = shapeSvg(o, th);
     if (o.type === 'table') {
       const t = h('table', { class: 'stable', style: { fontSize: `${st.size || 14}pt`, color: th.text } });
@@ -100,6 +103,7 @@ function renderSlide(s, mode = 'thumb') {
       box.append(txt);
     }
     OB.decorate(o, box, mode);
+    TX.decorateText(o, box);
     if (o.group && mode === 'edit') box.dataset.group = o.group;
     el.append(box);
   }
@@ -113,6 +117,7 @@ function renderSlide(s, mode = 'thumb') {
   if (mode === 'edit' && pres.grid?.on) { el.classList.add('show-grid'); el.style.setProperty('--grid', `${pres.grid.size || 20}px`); }
   if (isMaster && mode === 'edit') el.append(h('div', { class: 'master-banner' }, 'Patrón: lo que pongas aquí aparece en todas las diapositivas'));
   DS.updateFields(el, s);
+  RV.decorateSlide(el, s, mode);
   return el;
 }
 
@@ -159,6 +164,7 @@ function renderAll() {
   notesEl.value = slide()?.notes || '';
   statusSlide.textContent = masterMode ? 'Vista Patrón' : `Diapositiva ${cur + 1} de ${pres.slides.length}`;
   renderAnimPanel();
+  RV.refresh();
   reflect();
 }
 function renderStage() {
@@ -331,6 +337,7 @@ function onStageDbl(e) {
   const objEl = e.target.closest('.obj'); if (!objEl) return;
   const o = objById(objEl.dataset.id);
   if (o?.type === 'chart') { editChart(o); return; }
+  if (o?.type === 'equation') { TX.editEquation(o); return; }
   if (o && (o.type === 'text' || o.type === 'shape' || o.type === 'table')) startEditing(o.id, true, e);
 }
 function startEditing(id, placeCaret = true, ev = null) {
@@ -631,6 +638,7 @@ function textCmd(cmd, val) {
   }
   return false;
 }
+function syncEditing() { const o = editing && objById(editing); const tin = o && slideEl.querySelector(`[data-id="${editing}"] .tin`); if (o && tin) { o.html = cleanHtml(tin.innerHTML); shell.markDirty(); thumbLater(); } reflect(); }
 function styleObjs(patch) {
   if (!selected.size) { toast('Selecciona primero un objeto.'); return; }
   commit('Formato', () => selObjs().forEach((o) => { o.style = { ...(o.style || {}), ...patch }; for (const k of Object.keys(patch)) if (patch[k] === undefined) delete o.style[k]; }));
@@ -664,7 +672,8 @@ function reflect() {
   const q = (c) => { try { return editing && document.queryCommandState(c); } catch { return false; } };
   rb.setOn('bold', editing ? q('bold') : one?.style?.bold);
   rb.setOn('italic', editing ? q('italic') : one?.style?.italic);
-  rb.setOn('underline', q('underline'));
+  rb.setOn('underline', q('underline')); rb.setOn('strike', q('strikeThrough')); rb.setOn('sup', q('superscript')); rb.setOn('sub', q('subscript'));
+  rb.setOn('justify', editing ? q('justifyFull') : one?.style?.align === 'justify'); rb.setOn('textShadow', !!one?.style?.tshadow);
   const al = one?.style?.align || 'left';
   rb.setOn('alignLeft', al === 'left'); rb.setOn('alignCenter', al === 'center'); rb.setOn('alignRight', al === 'right');
   if (one) { rb.setValue('fontSize', String(one.style?.size || 20)); rb.setValue('fontName', one.style?.font || (one.role === 'title' ? theme().titleFont : theme().bodyFont)); }
@@ -803,6 +812,7 @@ const adapter = {
 };
 
 async function onCommand(cmd, arg) {
+  if (typeof Element !== 'undefined' && arg instanceof Element) arg = undefined; // los botones de la cinta se pasan a sí mismos
   switch (cmd) {
     case 'undo': return undo();
     case 'redo': return redo();
@@ -924,6 +934,38 @@ async function onCommand(cmd, arg) {
     case 'zoomOut': fitMode = false; scale = Math.max(0.1, scale / 1.15); fit(); return;
     case 'zoomReset': fitMode = true; fit(); return;
     case 'find': case 'findText': return findText(arg);
+    // ---- fase 1 (PowerPoint): Fuente y Párrafo
+    case 'sup': return TX.supSub('sup');
+    case 'sub': return TX.supSub('sub');
+    case 'highlight': return TX.highlight(arg || '#FFFF00');
+    case 'clearFormat': return TX.clearFormat();
+    case 'textShadow': return TX.toggleTextShadow();
+    case 'justify': if (!textCmd('justifyFull')) styleObjs({ align: 'justify' }); return;
+    case 'indent': return TX.indent(true);
+    case 'outdent': return TX.indent(false);
+    case 'charSpacing': return TX.setSpacing(Number(arg) || 0);
+    case 'changeCase': return TX.changeCase(arg || 'upper');
+    case 'lineSpacing': return styleObjs({ lineH: Number(arg) && Math.abs(Number(arg) - 1.2) > 0.001 ? Number(arg) : undefined });
+    case 'textDirection': return styleObjs({ vert: arg && arg !== 'horz' ? arg : undefined });
+    case 'textCols': return styleObjs({ cols: Number(arg) > 1 ? Number(arg) : undefined });
+    // ---- Insertar: WordArt, símbolos y ecuaciones
+    case 'wordArt': return TX.insertWordArt(Number(arg) || 0);
+    case 'wordArtStyle': return TX.applyWordArt(arg == null ? 0 : Number(arg));
+    case 'symbol': if (arg) return TX.insertSymbol(arg); return;
+    case 'equation': return TX.insertEquation(arg);
+    // ---- Revisar
+    case 'spell': return RV.spelling();
+    case 'thesaurus': return RV.thesaurus(arg);
+    case 'translate': return RV.translate(arg);
+    case 'readAloud': return RV.readAloud();
+    case 'a11yCheck': return RV.panelOpen('a11y') ? RV.closePanel() : RV.accessibilityPane();
+    case 'newComment': return RV.newComment();
+    case 'deleteComment': return RV.deleteComment();
+    case 'deleteAllComments': return RV.deleteAllComments();
+    case 'prevComment': return RV.navComment(-1);
+    case 'nextComment': return RV.navComment(1);
+    case 'showComments': return RV.showComments();
+    case 'wordCount': return RV.wordCount();
     case 'replace': return findText(null, true);
     default: return undefined;
   }
@@ -1005,8 +1047,9 @@ const TABS = [
     { label: 'Fuente', items: [{ stack: [
       { row: [{ cmd: 'fontName', label: 'Fuente', select: { options: FONTS.filter((n) => !SYSTEM_FONTS.includes(n)), width: '150px', after: (sl) => addFontOptions(sl, SYSTEM_FONTS) } }, { cmd: 'fontSize', label: 'Tamaño', select: { options: SIZES.map(String), width: '58px' } }, { cmd: 'grow', label: 'Aumentar', icon: 'grow' }, { cmd: 'shrink', label: 'Reducir', icon: 'shrink' }] },
       { row: [{ cmd: 'bold', label: 'Negrita', icon: 'bold' }, { cmd: 'italic', label: 'Cursiva', icon: 'italic' }, { cmd: 'underline', label: 'Subrayado', icon: 'underline' }, { cmd: 'strike', label: 'Tachado', icon: 'strike' }, { cmd: 'textColor', label: 'Color de fuente', icon: 'textColor', color: true, colorValue: '#DC3A63', colorOpts: { allowNone: false } }] },
+      { row: [{ cmd: 'sup', label: 'Superíndice', icon: 'sup' }, { cmd: 'sub', label: 'Subíndice', icon: 'sub' }, { cmd: 'highlight', label: 'Color de resaltado', icon: 'highlight', color: true, colorValue: '#FFFF00', colorOpts: { noneLabel: 'Sin color' } }, { cmd: 'charSpacing', label: 'Espaciado entre caracteres', icon: 'fontLetters', menu: () => TX.spacingMenu() }, { cmd: 'changeCase', label: 'Cambiar mayúsculas y minúsculas', icon: 'changeCase', menu: () => TX.caseMenu() }, { cmd: 'textShadow', label: 'Sombra de texto', icon: 'textFx' }, { cmd: 'clearFormat', label: 'Borrar todo el formato', icon: 'clear' }] },
     ] }] },
-    { label: 'Párrafo', items: [{ stack: [{ row: [{ cmd: 'bullets', label: 'Viñetas', icon: 'bullets' }, { cmd: 'numbers', label: 'Numeración', icon: 'numbers' }] }, { row: [{ cmd: 'alignLeft', label: 'Izquierda', icon: 'alignLeft' }, { cmd: 'alignCenter', label: 'Centrar', icon: 'alignCenter' }, { cmd: 'alignRight', label: 'Derecha', icon: 'alignRight' }] }] }] },
+    { label: 'Párrafo', items: [{ stack: [{ row: [{ cmd: 'bullets', label: 'Viñetas', icon: 'bullets' }, { cmd: 'numbers', label: 'Numeración', icon: 'numbers' }] }, { row: [{ cmd: 'alignLeft', label: 'Izquierda', icon: 'alignLeft' }, { cmd: 'alignCenter', label: 'Centrar', icon: 'alignCenter' }, { cmd: 'alignRight', label: 'Derecha', icon: 'alignRight' }, { cmd: 'justify', label: 'Justificar', icon: 'justify' }] }, { row: [{ cmd: 'outdent', label: 'Disminuir nivel de lista', icon: 'outdent' }, { cmd: 'indent', label: 'Aumentar nivel de lista', icon: 'indent' }, { cmd: 'lineSpacing', label: 'Interlineado', icon: 'lineSpacing', menu: () => TX.lineSpacingMenu(() => OB.textDialog()) }, { cmd: 'textCols', label: 'Columnas', icon: 'columns', menu: () => TX.columnsMenu(() => OB.textDialog()) }] }] }, { stack: [{ cmd: 'textDirection', label: 'Dirección del texto', icon: 'rotate', showLabel: true, menu: () => TX.directionMenu() }, { cmd: 'alignText', label: 'Alinear texto', icon: 'vaMiddle', showLabel: true, menu: () => TX.valignMenu() }] }] },
     { label: 'Dibujo', items: [{ cmd: 'shapes', label: 'Formas', icon: 'star', size: 'lg', menu: shapeMenu }, { cmd: 'arrange', label: 'Organizar', icon: 'front', size: 'lg', menu: arrangeMenu }, { stack: [{ cmd: 'fill', label: 'Relleno', icon: 'fill', color: true, colorValue: '#DC3A63' }, { cmd: 'stroke', label: 'Contorno', icon: 'rect', color: true, colorValue: '#1D2030' }] }] },
     { label: 'Edición', items: [{ stack: [{ cmd: 'find', label: 'Buscar', icon: 'find', showLabel: true }, { cmd: 'replace', label: 'Reemplazar', icon: 'replace', showLabel: true }] }] },
   ] },
@@ -1017,7 +1060,9 @@ const TABS = [
     { label: 'Multimedia', items: [{ cmd: 'insertVideo', label: 'Video', icon: 'present', size: 'lg' }, { cmd: 'insertAudio', label: 'Audio', icon: 'notes', size: 'lg' }, { cmd: 'insertCamera', label: 'Cámara en vivo', icon: 'image', size: 'lg' }] },
     { label: 'Ilustraciones', items: [{ cmd: 'shapes', label: 'Formas', icon: 'star', size: 'lg', menu: shapeMenu }, { cmd: 'drawMenu', label: 'Líneas y conectores', icon: 'line', size: 'lg', menu: drawMenu }, { cmd: 'chart', label: 'Gráfico', icon: 'chart', size: 'lg' }] },
     { label: 'Encabezado y pie', items: [{ cmd: 'footer', label: 'Pie y número', icon: 'footer', size: 'lg' }] },
-    { label: 'Texto', items: [{ cmd: 'textbox', label: 'Cuadro de texto', icon: 'textbox', size: 'lg' }, { cmd: 'fieldMenu', label: 'Campo', icon: 'func', size: 'lg', menu: () => DS.fieldMenu() }] },
+    { label: 'Texto', items: [{ cmd: 'textbox', label: 'Cuadro de texto', icon: 'textbox', size: 'lg' }, { cmd: 'wordArtMenu', label: 'WordArt', icon: 'textFx', size: 'lg', menu: () => TX.wordArtMenu() }, { cmd: 'fieldMenu', label: 'Campo', icon: 'func', size: 'lg', menu: () => DS.fieldMenu() }] },
+    { label: 'Símbolos', items: [{ cmd: 'equation', label: 'Ecuación', icon: 'func', size: 'lg' }, { cmd: 'symbolMenu', label: 'Símbolo', icon: 'symbol', size: 'lg', menu: () => TX.symbolMenu() }] },
+    { label: 'Comentarios', items: [{ cmd: 'newComment', label: 'Comentario', icon: 'comment', size: 'lg' }] },
     { label: 'Vínculos', items: [{ cmd: 'objLink', label: 'Hipervínculo', icon: 'link', size: 'lg', kbd: 'Ctrl+K' }] },
   ] },
   { id: 'design', label: 'Diseño', groups: [
@@ -1039,6 +1084,14 @@ const TABS = [
     { label: 'Configuración', items: [{ cmd: 'showSettings', label: 'Configurar la presentación', icon: 'pageSetup', size: 'lg' }, { cmd: 'customShows', label: 'Presentación personalizada', icon: 'columns', size: 'lg' }] },
     { label: 'Configurar', items: [{ cmd: 'rehearse', label: 'Ensayar intervalos', icon: 'recover', size: 'lg' }, { stack: [{ cmd: 'useTimings', label: 'Usar intervalos', icon: 'check', showLabel: true }, { cmd: 'clearTimings', label: 'Borrar intervalos', icon: 'trash', showLabel: true }] }] },
     { label: 'Exportar', items: [{ cmd: 'exportImages', label: 'Imágenes PNG', icon: 'image', size: 'lg' }, { cmd: 'exportHtml', label: 'Página web', icon: 'link', size: 'lg' }, { cmd: 'exportVideo', label: 'Video', icon: 'present', size: 'lg' }] },
+  ] },
+  { id: 'review', label: 'Revisar', groups: [
+    { label: 'Revisión', items: [{ cmd: 'spell', label: 'Ortografía', icon: 'spell', size: 'lg', kbd: 'F7' }, { cmd: 'thesaurus', label: 'Sinónimos', icon: 'thesaurus', size: 'lg', kbd: 'Mayús+F7' }] },
+    { label: 'Estadísticas', items: [{ cmd: 'wordCount', label: 'Contar palabras', icon: 'words', size: 'lg' }] },
+    { label: 'Accesibilidad', items: [{ cmd: 'a11yCheck', label: 'Comprobar accesibilidad', icon: 'a11y', size: 'lg' }] },
+    { label: 'Voz', items: [{ cmd: 'readAloud', label: 'Leer en voz alta', icon: 'readAloud', size: 'lg' }] },
+    { label: 'Idioma', items: [{ cmd: 'translate', label: 'Traducir', icon: 'translate', size: 'lg' }] },
+    { label: 'Comentarios', items: [{ cmd: 'newComment', label: 'Nuevo comentario', icon: 'comment', size: 'lg' }, { cmd: 'deleteComment', label: 'Eliminar', icon: 'trash', size: 'lg', split: () => [{ label: 'Eliminar comentario', run: () => onCommand('deleteComment') }, { label: 'Eliminar todos los comentarios de la presentación', run: () => onCommand('deleteAllComments') }] }, { stack: [{ cmd: 'prevComment', label: 'Anterior', icon: 'olUp', showLabel: true }, { cmd: 'nextComment', label: 'Siguiente', icon: 'olDown', showLabel: true }, { cmd: 'showComments', label: 'Mostrar comentarios', icon: 'comment', showLabel: true }] }] },
   ] },
   { id: 'view', label: 'Vista', groups: [
     { label: 'Vistas', items: [{ cmd: 'sorter', label: 'Clasificador', icon: 'columns', size: 'lg' }, { cmd: 'outline', label: 'Esquema', icon: 'bullets', size: 'lg' }, { cmd: 'navigator', label: 'Navegador', icon: 'find', size: 'lg', kbd: 'Ctrl+Mayús+F5' }, { cmd: 'master', label: 'Patrón de diapositivas', icon: 'layout', size: 'lg' }] },
@@ -1081,6 +1134,8 @@ DS.init({ getPres: () => pres, cur: () => cur, setCur: (i) => { cur = i; }, slid
 OB.init({ getPres: () => pres, slide: () => slide(), commit, select, selObjs: () => selObjs(), renderAll, cur: () => cur, uid, arrange: (k) => arrange(k, true) });
 F4.init({ getPres: () => pres, slide: () => slide(), commit, select, center, uid, runShow, renderSlide, prepareShow, goto: (i) => goto(Math.min(i, pres.slides.length - 1)) });
 F3.init({ getPres: () => pres, slide: () => slide(), commit, select, center, uid, renderAll, runShow, renderSlide, prepareShow, goto: (i) => goto(Math.min(i, pres.slides.length - 1)), docName: () => shell.doc.name });
+RV.init({ getPres: () => pres, cur: () => cur, goto, slide: () => slide(), commit, select, selObjs: () => selObjs(), renderAll, theme, get shell() { return shell; }, stageWrap: () => stageWrap, uid, stopEditing: () => { if (editing) stopEditing(); }, objName: (o) => NV.objName(o, slide().objects.indexOf(o)), nameDialog: () => NV.nameDialog(), tblOpts: (o) => TBL.opts(o) });
+TX.init({ slide: () => slide(), commit, select, selObjs: () => selObjs(), center, uid, editingId: () => editing, textCmd, tinOf: () => editing && slideEl.querySelector(`[data-id="${editing}"] .tin`), syncEditing, renderAll, styleObjs, theme });
 shell = new OfficeShell({ appId: 'impresiona', appName: 'Impresiona', logo: '../shared/img/impresiona.svg', tabs: TABS, adapter });
 shell.ribbon.onRender = () => setTimeout(reflect, 0);
 buildWorkspace(shell.workspace);
@@ -1094,6 +1149,7 @@ const origFit = fit;
 void origFit;
 makePres('blank'); renderAll();
 shell.start();
-addEventListener('keydown', (e) => { if (e.altKey && e.key === 'F5') { e.preventDefault(); presenter(cur); } });
+addEventListener('keydown', (e) => { if (e.altKey && e.key === 'F5') { e.preventDefault(); presenter(cur); } if (e.key === 'F7' && !$('.modal-back') && !$('.show')) { e.preventDefault(); if (e.shiftKey) RV.thesaurus(); else RV.spelling(); } });
+document.addEventListener('selectionchange', () => TX.saveRange());
 }
-window.__impresiona = { DS, TBL, NV, TZ, theme, get pres() { return pres; }, set pres(p) { pres = p; }, get cur() { return cur; }, F: { insertChart }, F3, F4, presenter, renderAll, present, onCommand, buildPrint, select, startEditing, stopEditing, goto, OB, selected: () => [...selected] };
+window.__impresiona = { RV, TX, DS, TBL, NV, TZ, theme, get pres() { return pres; }, set pres(p) { pres = p; }, get cur() { return cur; }, F: { insertChart }, F3, F4, presenter, renderAll, present, onCommand, buildPrint, select, startEditing, stopEditing, goto, OB, selected: () => [...selected] };

@@ -5,6 +5,8 @@ import { pptxPoints, parseSvgPath } from './trazos.js';
 import { parse } from 'pptxtojson';
 import PptxGenJS from 'pptxgenjs';
 import { themeById } from './themes.js';
+import { pptxTextFx } from './texto.js';
+import { writePptxComments, readPptxComments } from './revisar.js';
 
 const PT_PX = 4 / 3;
 const PX_IN = 1 / 96;
@@ -112,6 +114,7 @@ export async function readPptx(bytes, uid) {
       });
     }
   } catch { /* */ }
+  try { const z = await JSZip.loadAsync(bytes); await readPptxComments(z, slideFiles, imported.slides, uid); } catch { /* sin comentarios */ }
   const merged = await applySuiteMeta(bytes, imported);
   return { pres: merged || imported, warnings: merged ? [] : [...warnings] };
 }
@@ -141,11 +144,20 @@ function htmlToRuns(html, defaults) {
         if (['I', 'EM'].includes(c.tagName)) f.italic = true;
         if (c.tagName === 'U') f.underline = { style: 'sng' };
         if (['S', 'STRIKE'].includes(c.tagName)) f.strike = 'sngStrike';
+        if (c.tagName === 'SUP') f.superscript = true;
+        if (c.tagName === 'SUB') f.subscript = true;
+        if (c.tagName === 'MARK') f.highlight = 'FFFF00';
         const st = c.style;
         if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) f.bold = true;
         if (st.fontStyle === 'italic') f.italic = true;
         if (st.color) f.color = toHex(st.color);
         if (st.fontSize) f.fontSize = st.fontSize.endsWith('pt') ? parseFloat(st.fontSize) : parseFloat(st.fontSize) * 0.75;
+        if (st.verticalAlign === 'super') f.superscript = true;
+        if (st.verticalAlign === 'sub') f.subscript = true;
+        if (st.backgroundColor && !/transparent|rgba\([^)]*,\s*0\)/.test(st.backgroundColor)) f.highlight = toHex(st.backgroundColor);
+        if (st.letterSpacing) f.charSpacing = st.letterSpacing.endsWith('pt') ? parseFloat(st.letterSpacing) : parseFloat(st.letterSpacing) * 0.75;
+        if (st.textDecorationLine?.includes('line-through') || st.textDecoration?.includes('line-through')) f.strike = 'sngStrike';
+        if (st.textDecorationLine?.includes('underline') || st.textDecoration?.includes('underline')) f.underline = { style: 'sng' };
         if (st.fontFamily) f.fontFace = st.fontFamily.split(',')[0].replace(/["']/g, '').trim();
         if (c.tagName === 'A' && c.getAttribute('href')) f.hyperlink = { url: c.getAttribute('href') };
         walk(c, f);
@@ -158,11 +170,17 @@ function htmlToRuns(html, defaults) {
     runs[runs.length - 1].options.breakLine = true;
     out.push(...runs);
   };
+  const BLOCK = /^(P|DIV|H[1-6]|BLOCKQUOTE|UL|OL|LI|TABLE|PRE)$/;
   const walkBlocks = (n, level = 0) => {
-    for (const c of n.children) {
-      if (c.tagName === 'UL' || c.tagName === 'OL') { for (const li of c.children) { pushPara(li, c.tagName === 'OL' ? 'num' : 'bullet', level); for (const sub of li.children) if (sub.tagName === 'UL' || sub.tagName === 'OL') walkBlocks({ children: [sub] }, level + 1); } }
-      else pushPara(c, null);
+    // el texto suelto y los elementos en línea (b, span, sup…) entre bloques forman un párrafo
+    let inline = null;
+    const flush = () => { if (inline && (inline.textContent || inline.querySelector('br'))) pushPara(inline, null); inline = null; };
+    for (const c of [...(n.childNodes || n.children)]) {
+      if (c.nodeType === 1 && (c.tagName === 'UL' || c.tagName === 'OL')) { flush(); for (const li of c.children) { pushPara(li, c.tagName === 'OL' ? 'num' : 'bullet', level); for (const sub of li.children) if (sub.tagName === 'UL' || sub.tagName === 'OL') walkBlocks({ childNodes: [sub] }, level + 1); } }
+      else if (c.nodeType === 1 && BLOCK.test(c.tagName)) { flush(); pushPara(c, null); }
+      else if (c.nodeType === 1 || c.nodeType === 3) { inline ||= d.createElement('div'); inline.append(c.cloneNode(true)); }
     }
+    flush();
   };
   if (!d.body.children.length && d.body.textContent) pushPara(d.body, null);
   else walkBlocks(d.body);
@@ -229,6 +247,7 @@ export async function writePptx(pres, renderSlideImage, props = {}) {
           fit: st.autofit === 'shrink' ? 'shrink' : 'none', ...fxOpt(o, st),
           ...(st.pad ? { margin: [st.pad.l, st.pad.r, st.pad.b, st.pad.t].map((v) => Math.round(v * 0.75)) } : {}),
           ...(st.lineH ? { lineSpacingMultiple: st.lineH / 1.2 } : {}), ...(st.paraSp != null ? { paraSpaceAfter: st.paraSp } : {}),
+          ...pptxTextFx(st), italic: !!st.italic,
         };
         if (o.type === 'shape' && o.shape === 'path') Object.assign(opts, { shape: 'custGeom', points: pptxPoints(o, PX_IN), fill: o.closed ? fillOpt(st, th, th.accent) : { type: 'none' }, line: lineOpt(o, st, th), color: (st.color || (o.closed ? '#FFFFFF' : th.text)).replace('#', '') });
         else if (o.type === 'shape') Object.assign(opts, { shape: SHAPE_OUT[o.shape] || 'rect', fill: fillOpt(st, th, th.accent), line: lineOpt(o, st, th), rectRadius: o.shape === 'roundRect' ? 0.15 : undefined, color: (st.color || '#FFFFFF').replace('#', '') });
@@ -247,7 +266,7 @@ export async function writePptx(pres, renderSlideImage, props = {}) {
           : d.series.map((sr) => ({ name: sr.name, labels: d.cats, values: sr.values.map((v) => v ?? 0) }));
         if (!data.length) continue;
         slide.addChart(CT[o.chartType] || 'bar', data, { ...pos, barDir: o.chartType === 'bar' ? 'bar' : 'col', title: o.title || undefined, showTitle: !!o.title, showLegend: d.series.length > 1 || o.chartType === 'pie' || o.chartType === 'doughnut', legendPos: 'b', chartColors: [th.accent, th.accent2, 'F08A24', '1F8FD6', '2FB4A8', '8E6CD9'].map((c) => c.replace('#', '')), catAxisLabelColor: th.text.replace('#', ''), valAxisLabelColor: th.text.replace('#', ''), titleColor: th.title.replace('#', ''), dataLabelColor: th.text.replace('#', '') });
-      } else if (o.type === 'image' && o.src) {
+      } else if ((o.type === 'image' || o.type === 'equation' || o.type === 'icon') && o.src) {
         const c = o.crop; const io = { data: o.src, ...pos, ...(o.name ? { objectName: o.name } : {}), ...(o.alt?.desc || o.alt?.title ? { altText: o.alt.desc || o.alt.title } : {}), ...fxOpt(o, st), ...(st.opacity != null ? { transparency: Math.round((1 - st.opacity) * 100) } : {}) };
         if (c) { const fw = (100 - c.l - c.r) / 100, fh = (100 - c.t - c.b) / 100; Object.assign(io, { w: pos.w / fw, h: pos.h / fh, sizing: { type: 'crop', x: (pos.w / fw) * (c.l / 100), y: (pos.h / fh) * (c.t / 100), w: pos.w, h: pos.h } }); }
         slide.addImage(io);
@@ -307,6 +326,7 @@ async function addSuiteMeta(bytes, pres) {
     const pf = zip.file('ppt/presentation.xml');
     if (pf && (pres.firstNum ?? 1) !== 1) { let px = await pf.async('string'); px = px.replace(/\sfirstSlideNum="\d+"/, '').replace(/<p:presentation\b/, `<p:presentation firstSlideNum="${pres.firstNum}"`); zip.file('ppt/presentation.xml', px); }
     await nativeShows(zip, pres);
+    await writePptxComments(zip, pres, slideFiles);
     let ct = await zip.file('[Content_Types].xml').async('string');
     if (!/Extension="json"/.test(ct)) ct = ct.replace(/(<Types[^>]*>)/, '$1<Default Extension="json" ContentType="application/json"/>');
     zip.file('[Content_Types].xml', ct);
