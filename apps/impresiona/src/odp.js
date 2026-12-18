@@ -1,7 +1,8 @@
 // Presentaciones ODF (.odp): abrir y guardar. GPL-3.0
 import JSZip from 'jszip';
-import { themeById } from './themes.js';
+import { themeById, themeOf } from './themes.js';
 import { chartSvg } from './charts.js';
+import { bgPng, smartArtSvgFile } from './diseno.js';
 import { cellLook } from './tablas.js';
 import { odfPath, parseSvgPath, SIDES } from './trazos.js';
 
@@ -48,7 +49,7 @@ function withAlt(xml, o) {
 export async function writeOdp(pres, props = {}) {
   const zip = new JSZip();
   zip.file('mimetype', 'application/vnd.oasis.opendocument.presentation', { compression: 'STORE' });
-  const th = themeById(pres.theme);
+  const th = themeOf(pres);
   const naturals = new Map();
   for (const sl of [...pres.slides, ...(pres.master ? [pres.master] : [])]) for (const o of sl.objects) if (o.type === 'image' && o.crop && !naturals.has(o.src)) naturals.set(o.src, await natural(o.src));
   const autos = []; const keys = new Map(); let pic = 0; const pics = [];
@@ -165,6 +166,8 @@ export async function writeOdp(pres, props = {}) {
       return `<draw:custom-shape draw:style-name="${gr}" ${posNoRot}>${paras(o.html, base, st.align || 'center', paraExtra(st))}${evt(o, pres.slides)}<draw:enhanced-geometry svg:viewBox="0 0 21600 21600" draw:type="${SHAPE_ODF[o.shape] || 'rectangle'}"${o.flipH ? ' draw:mirror-horizontal="true"' : ''}${o.flipV ? ' draw:mirror-vertical="true"' : ''}/></draw:custom-shape>`;
     }
     if (o.type === 'image' || (IMG_LIKE.includes(o.type) && o.src)) { const p = image(o.src); const gr = auto('graphic', `<style:graphic-properties ${graphicProps(o, { ...(o.style || {}), fill: null })}/>`); return p ? `<draw:frame draw:style-name="${gr}" ${posNoRot}><draw:image xlink:href="${p}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${evt(o, pres.slides)}</draw:frame>` : ''; }
+    if (o.type === 'smartart') { const svg = smartArtSvgFile(o, th.bodyFont); const p = `Pictures/smartart${idx}-${++pic}.svg`; zip.file(p, svg); pics.push(p); return `<draw:frame ${posNoRot} draw:name="SmartArt"><draw:image xlink:href="${p}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>`; }
+    if (o.type === 'zoom') { const n = pres.slides.findIndex((y) => y.id === o.target); if (n < 0) return ''; return objXml({ ...o, type: 'shape', shape: 'rect', html: String(n + 1), link: `#slide:${o.target}`, style: { fill: pres.slides[n].bg || th.bg, stroke: '#9AA0B4', strokeW: 1, color: th.text, size: 14, valign: 'middle', align: 'center' } }, idx); }
     if (o.type === 'chart') { const svg = chartSvg(o, th); const p = `Pictures/grafico${idx}-${++pic}.svg`; zip.file(p, svg); pics.push(p); return `<draw:frame ${posNoRot} draw:name="Gráfico"><draw:image xlink:href="${p}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>`; }
     if (o.type === 'table') {
       const cols = Math.max(...o.rows.map((r) => r.length));
@@ -182,9 +185,9 @@ export async function writeOdp(pres, props = {}) {
   };
   let pages = '';
   pres.slides.forEach((s, i) => {
-    const bgImg = s.bgImage ? image(s.bgImage, `fondo${i + 1}`) : null;
+    const bgImg = s.bgImage ? image(s.bgImage, `fondo${i + 1}`) : s.bgFx ? image(bgPng(s.bgFx, pres.size.w, pres.size.h), `fondo${i + 1}`) : null;
     const dp = auto('drawing-page', bgImg ? `<style:drawing-page-properties draw:fill="bitmap" draw:fill-image-name="Fondo${i + 1}"${s.hidden ? ' presentation:visibility="hidden"' : ''}/>` : `<style:drawing-page-properties draw:fill="solid" draw:fill-color="${s.bg || th.bg}" presentation:transition-type="${s.transition?.type && s.transition.type !== 'none' ? 'automatic' : 'manual'}"${s.hidden ? ' presentation:visibility="hidden"' : ''}/>`);
-    const master = (pres.master?.objects || []).map((o, k) => objXml(o, `m${k}`)).join('');
+    const master = (s.hideMaster ? [] : pres.master?.objects || []).map((o, k) => objXml(o, `m${k}`)).join('');
     // los objetos agrupados van dentro de un draw:g
     let objs = ''; const done = new Set();
     s.objects.forEach((o, k) => {

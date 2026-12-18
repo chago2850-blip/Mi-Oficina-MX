@@ -4,9 +4,11 @@ import { cellLook } from './tablas.js';
 import { pptxPoints, parseSvgPath } from './trazos.js';
 import { parse } from 'pptxtojson';
 import PptxGenJS from 'pptxgenjs';
-import { themeById } from './themes.js';
+import { themeById, themeOf } from './themes.js';
+import { chartKind } from './charts.js';
 import { pptxTextFx } from './texto.js';
 import { writePptxComments, readPptxComments } from './revisar.js';
+import { bgPng, smartArtPptx } from './diseno.js';
 
 const PT_PX = 4 / 3;
 const PX_IN = 1 / 96;
@@ -228,12 +230,13 @@ export async function writePptx(pres, renderSlideImage, props = {}) {
   if (props.title) p.title = props.title;
   if (props.subject) p.subject = props.subject;
   p.company = 'Mi Oficina MX';
-  const th = themeById(pres.theme);
+  const th = themeOf(pres);
   for (const s of pres.slides) {
     const slide = p.addSlide(); if (s.hidden) slide.hidden = true;
     if (s.bgImage) slide.background = { data: s.bgImage };
+    else if (s.bgFx) slide.background = { data: bgPng(s.bgFx, pres.size.w, pres.size.h) };
     else slide.background = { color: (s.bg || th.bg).replace('#', '') };
-    const masterObjs = pres.master?.objects || [];
+    const masterObjs = s.hideMaster ? [] : pres.master?.objects || [];
     for (const o of [...masterObjs, ...s.objects]) {
       const pos = { x: o.x * PX_IN, y: o.y * PX_IN, w: Math.max(0.05, o.w * PX_IN), h: Math.max(0.05, o.h * PX_IN), rotate: o.rot || 0 };
       const st = o.style || {};
@@ -258,14 +261,24 @@ export async function writePptx(pres, renderSlideImage, props = {}) {
         if (isLn) Object.assign(pos, { y: (o.y + o.h / 2) * PX_IN, h: 0 });
         if (o.shape === 'path') { slide.addShape('custGeom', { ...pos, ...(o.name ? { objectName: o.name } : {}), points: pptxPoints(o, PX_IN), fill: o.closed ? (fillOpt(st, th, th.accent) || { type: 'none' }) : { type: 'none' }, line: lineOpt(o, st, th), ...fxOpt(o, st) }); continue; }
         slide.addShape(SHAPE_OUT[o.shape] || 'rect', { ...pos, ...(o.name ? { objectName: o.name } : {}), fill: o.shape === 'line' || o.shape === 'lineArrow' ? undefined : (fillOpt(st, th, th.accent) || { type: 'none' }), line: lineOpt(o, st, th), rectRadius: o.shape === 'roundRect' ? 0.15 : undefined, ...fxOpt(o, st) });
+      } else if (o.type === 'smartart') {
+        smartArtPptx(slide, o, PX_IN, th);
+      } else if (o.type === 'zoom') {
+        // Zoom: un marco con vínculo a la diapositiva (Impresiona lo vuelve a mostrar en miniatura)
+        const n = pres.slides.findIndex((x) => x.id === o.target);
+        if (n < 0) continue;
+        const ti = pres.slides[n].objects.find((x) => x.role === 'title');
+        const label = `${n + 1}${ti?.html ? `. ${htmlToRuns(ti.html, {}).map((r) => r.text).join('').trim()}` : ''}`;
+        slide.addText([{ text: label, options: { hyperlink: { slide: n + 1, tooltip: label } } }], { ...pos, objectName: o.name || 'Zoom', shape: 'rect', fill: { color: (pres.slides[n].bg || th.bg).replace('#', '') }, line: { color: '9AA0B4', width: 1 }, align: 'center', valign: 'middle', fontSize: 14, color: th.text.replace('#', ''), fontFace: th.bodyFont });
       } else if (o.type === 'chart') {
         const d = o.data || { cats: [], series: [] };
-        const CT = { column: 'bar', bar: 'bar', line: 'line', area: 'area', pie: 'pie', doughnut: 'doughnut', scatter: 'scatter' };
+        const [fam, dir, grp, marks] = chartKind(o.chartType);
+        const CT = { bar: 'bar', line: 'line', area: 'area', pie: 'pie', doughnut: 'doughnut', scatter: 'scatter', radar: 'radar' };
         const data = o.chartType === 'scatter'
           ? [{ name: 'X', values: d.series[0]?.values || [] }, ...d.series.slice(1).map((sr) => ({ name: sr.name, values: sr.values }))]
           : d.series.map((sr) => ({ name: sr.name, labels: d.cats, values: sr.values.map((v) => v ?? 0) }));
         if (!data.length) continue;
-        slide.addChart(CT[o.chartType] || 'bar', data, { ...pos, barDir: o.chartType === 'bar' ? 'bar' : 'col', title: o.title || undefined, showTitle: !!o.title, showLegend: d.series.length > 1 || o.chartType === 'pie' || o.chartType === 'doughnut', legendPos: 'b', chartColors: [th.accent, th.accent2, 'F08A24', '1F8FD6', '2FB4A8', '8E6CD9'].map((c) => c.replace('#', '')), catAxisLabelColor: th.text.replace('#', ''), valAxisLabelColor: th.text.replace('#', ''), titleColor: th.title.replace('#', ''), dataLabelColor: th.text.replace('#', '') });
+        slide.addChart(CT[fam] || 'bar', data, { ...pos, barDir: dir || 'col', ...(grp ? { barGrouping: grp } : {}), ...(fam === 'line' ? { lineDataSymbol: marks || o.chartType === 'line' ? 'circle' : 'none' } : {}), ...(fam === 'radar' ? { radarStyle: 'marker' } : {}), ...(o.labels ? { showValue: true } : {}), title: o.title || undefined, showTitle: !!o.title, showLegend: o.legend === false ? false : !!(o.legend || d.series.length > 1 || ['pie', 'doughnut', 'radar'].includes(o.chartType)), legendPos: 'b', chartColors: [th.accent, th.accent2, 'F08A24', '1F8FD6', '2FB4A8', '8E6CD9'].map((c) => c.replace('#', '')), catAxisLabelColor: th.text.replace('#', ''), valAxisLabelColor: th.text.replace('#', ''), titleColor: th.title.replace('#', ''), dataLabelColor: th.text.replace('#', '') });
       } else if ((o.type === 'image' || o.type === 'equation' || o.type === 'icon') && o.src) {
         const c = o.crop; const io = { data: o.src, ...pos, ...(o.name ? { objectName: o.name } : {}), ...(o.alt?.desc || o.alt?.title ? { altText: o.alt.desc || o.alt.title } : {}), ...fxOpt(o, st), ...(st.opacity != null ? { transparency: Math.round((1 - st.opacity) * 100) } : {}) };
         if (c) { const fw = (100 - c.l - c.r) / 100, fh = (100 - c.t - c.b) / 100; Object.assign(io, { w: pos.w / fw, h: pos.h / fh, sizing: { type: 'crop', x: (pos.w / fw) * (c.l / 100), y: (pos.h / fh) * (c.t / 100), w: pos.w, h: pos.h } }); }

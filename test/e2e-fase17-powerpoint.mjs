@@ -172,6 +172,117 @@ async function fase1(w) {
   log('.pptx con comentarios de PowerPoint, superíndice, resaltado, espaciado, texto vertical, justificado, WordArt y ecuación; se reabre editable');
 }
 
+async function fase2(w) {
+  await fresh(w);
+  // ---- Diseño: variantes de colores y fuentes, Formato del fondo (degradado, trama, ocultar patrón)
+  await P(w, () => { const I = window.__impresiona; I.pres.theme = 'marina'; I.DZ.setColorVariant(2); I.DZ.setFontVariant(1); });
+  let th = await P(w, () => window.__impresiona.theme());
+  assert.equal(th.accent, '#2E9E5B'); assert.equal(th.titleFont, 'Montserrat'); assert.equal(th.id, 'marina');
+  assert.equal(await P(w, () => { window.__shell.ribbon.show('design'); const n = document.querySelectorAll('.themegal .gi').length; window.__shell.ribbon.show('home'); return n; }), 14, 'temas nuevos en la galería');
+  startDialog(w, 'bgFormat');
+  await setDialog(w, { kind: 'grad', c1: '#ffffff', c2: '#2e9e5b', angle: 90, hideMaster: true });
+  let s = await slide0(w);
+  assert.equal(s.bgFx.type, 'grad'); assert.equal(s.bgFx.c2, '#2e9e5b'); assert.equal(s.hideMaster, true);
+  assert.match(await P(w, () => document.querySelector('.slide.m-edit').style.background), /linear-gradient/);
+  log('Diseño: 14 temas, variantes de colores y fuentes, fondo degradado y ocultar gráficos de fondo');
+  // ---- SmartArt: insertar, editar, convertir texto con viñetas
+  const sa = await P(w, async () => (await window.__impresiona.DZ.insertSmartArt({ kind: 'proceso', items: window.__impresiona.DZ.parseItems('Planear\nHacer\nRevisar') })).id);
+  assert.equal(await P(w, (x) => document.querySelectorAll(`.slide.m-edit [data-id="${x}"] .sa-t`).length, sa), 3);
+  for (const k of ['lista', 'ciclo', 'jerarquia', 'piramide', 'matriz', 'relacion', 'radial', 'escalera', 'linea']) {
+    const n = await P(w, ([x, kk]) => { const I = window.__impresiona; const o = I.pres.slides[I.cur].objects.find((y) => y.id === x); o.kind = kk; o.items = I.DZ.parseItems('Director\n  Área A\n  Área B\nOtro'); I.renderAll(); return document.querySelectorAll(`.slide.m-edit [data-id="${x}"] .sa-t`).length; }, [sa, k]);
+    assert.ok(n >= 3, `SmartArt ${k}`);
+  }
+  await P(w, (x) => { const I = window.__impresiona; const o = I.pres.slides[I.cur].objects.find((y) => y.id === x); o.kind = 'proceso'; o.items = I.DZ.parseItems('Planear\nHacer\nRevisar'); I.renderAll(); }, sa);
+  const tb = await addText(w, '<ul><li>Uno</li><li>Dos</li><li>Tres</li></ul>', { x: 60, y: 420, w: 400, h: 120 });
+  await P(w, () => window.__impresiona.onCommand('convertSmartArt', 'lista'));
+  s = await slide0(w);
+  assert.ok(!s.objects.find((o) => o.id === tb)); const conv = s.objects.find((o) => o.type === 'smartart' && o.kind === 'lista'); assert.deepEqual(conv.items.map((i) => i.text), ['Uno', 'Dos', 'Tres']);
+  log('SmartArt: 10 diseños editables (texto por niveles) y convertir texto con viñetas en SmartArt');
+  // ---- Iconos, Zoom, botones de acción
+  const ic = await P(w, async () => (await window.__impresiona.DZ.insertIcons(['house', 'heart']))[0]);
+  assert.match(ic.src, /^data:image\/png;base64,/);
+  assert.ok(await P(w, (x) => !!document.querySelector(`.slide.m-edit [data-id="${x}"] svg path, .slide.m-edit [data-id="${x}"] svg circle`), ic.id));
+  await P(w, (x) => window.__impresiona.select([x]), ic.id);
+  await P(w, () => window.__impresiona.onCommand('fill', '#C8102E'));
+  s = await slide0(w); assert.equal(s.objects.find((o) => o.id === ic.id).style.color, '#C8102E');
+  await P(w, () => { const I = window.__impresiona; I.onCommand('newSlide'); I.onCommand('newSlide'); I.goto(0); });
+  const zs = await P(w, () => window.__impresiona.DZ.insertZoom([1, 2]).map((o) => o.id));
+  assert.equal(zs.length, 2);
+  assert.ok(await P(w, (x) => !!document.querySelector(`.slide.m-edit [data-id="${x}"] .zoom-frame .slide`), zs[0]));
+  await P(w, () => window.__impresiona.DZ.insertActionButton(1));
+  s = await slide0(w); assert.equal(s.objects.at(-1).link, '#next');
+  log('Iconos (con color), Zoom de diapositiva con miniatura y botones de acción');
+  // ---- Formato: estilos rápidos, efectos, cambiar forma; guías; Diseñador
+  const shp = await P(w, () => { const I = window.__impresiona; const o = { id: 'shq', type: 'shape', shape: 'rect', x: 700, y: 60, w: 200, h: 120, rot: 0, html: '', style: {} }; I.pres.slides[I.cur].objects.push(o); I.renderAll(); I.select(['shq']); return o.id; });
+  await P(w, () => { const D = window.__impresiona.DZ; D.applyQuickStyle(3); D.setEffect('glow', 10); });
+  await P(w, () => { const m = window.__impresiona.DZ.changeShapeMenu(); m.find((x) => x.label === 'Elipse' || /lipse/.test(x.label)).run(); });
+  s = await slide0(w); const q = s.objects.find((o) => o.id === shp);
+  assert.equal(q.shape, 'ellipse'); assert.equal(q.style.glow.r, 10); assert.ok(q.style.fill);
+  assert.match(await P(w, () => document.querySelector('.slide.m-edit [data-id="shq"]').style.filter), /drop-shadow/);
+  await P(w, () => window.__impresiona.onCommand('guides'));
+  assert.equal(await P(w, () => document.querySelectorAll('.sellayer .pguide').length), 2);
+  await P(w, () => window.__impresiona.onCommand('designer'));
+  await w.waitForSelector('.ds-idea'); const ideas = await P(w, () => document.querySelectorAll('.ds-idea').length);
+  assert.ok(ideas >= 4, `ideas de diseño: ${ideas}`);
+  await P(w, () => document.querySelector('.ds-idea').click()); await wait(200);
+  s = await slide0(w); assert.ok(s.objects.some((o) => o.deco), 'la idea agrega formas de diseño');
+  await P(w, () => window.__impresiona.onCommand('designer'));
+  log('Formato de forma: estilos rápidos, iluminado, cambiar forma; guías arrastrables y Diseñador con ideas');
+  // ---- Dibujar: pluma, trazo, borrador
+  await P(w, () => window.__impresiona.onCommand('pen1'));
+  const lay = await w.waitForSelector('.draw-layer.ink-layer'); const bb = await lay.boundingBox();
+  await w.mouse.move(bb.x + 100, bb.y + 300); await w.mouse.down();
+  for (let i = 1; i <= 12; i++) await w.mouse.move(bb.x + 100 + i * 15, bb.y + 300 + Math.sin(i) * 20);
+  await w.mouse.up(); await wait(300);
+  s = await slide0(w); const ink = s.objects.filter((o) => o.ink);
+  assert.equal(ink.length, 1); assert.equal(ink[0].style.stroke, '#D32F2F');
+  assert.ok(await P(w, () => !!document.querySelector('.draw-layer.ink-layer')), 'la pluma sigue activa');
+  await w.keyboard.press('Escape'); await wait(150);
+  assert.ok(await P(w, () => !document.querySelector('.draw-layer')));
+  await P(w, () => window.__impresiona.onCommand('inkClear'));
+  s = await slide0(w); assert.equal(s.objects.filter((o) => o.ink).length, 0);
+  log('Dibujar: plumas y marcadores, trazos continuos, Esc para terminar y borrar entintado');
+  // ---- Gráfico con hoja de datos y tipos nuevos
+  startDialog(w, 'chart');
+  await w.waitForSelector('.modal .gx-grid'); await wait(200);
+  await w.selectOption('.modal [name=type]', 'stackedColumn');
+  await w.fill('.modal .gx-grid tr:nth-child(2) td:nth-child(2) input', '33');
+  await w.click('.modal .gx-tools .btn >> nth=2'); // agregar serie
+  await w.check('.modal [name=labels]');
+  await w.click('.modal .btn.primary'); await wait(400);
+  s = await slide0(w); const ch = s.objects.find((o) => o.type === 'chart');
+  assert.equal(ch.chartType, 'stackedColumn'); assert.equal(ch.data.series[0].values[0], 33); assert.equal(ch.data.series.length, 3); assert.equal(ch.labels, true);
+  await P(w, () => { const I = window.__impresiona; const o = I.pres.slides[I.cur].objects.find((x) => x.type === 'chart'); o.chartType = 'radar'; I.renderAll(); });
+  assert.ok(await P(w, () => /<path|<polygon/.test(document.querySelector('.slide.m-edit .t-chart').innerHTML)));
+  await P(w, () => { const I = window.__impresiona; const o = I.pres.slides[I.cur].objects.find((x) => x.type === 'chart'); o.chartType = 'stackedColumn'; I.renderAll(); });
+  log('Gráficos con hoja de datos (como en PowerPoint), apilados, 100 %, radial y etiquetas de datos');
+  // ---- .pptx y .odp
+  const z = await saveAndRead(w, 'fase2.pptx');
+  const sx = await z.file('ppt/slides/slide1.xml').async('string');
+  assert.ok((sx.match(/name="SmartArt"/g) || []).length >= 6, 'SmartArt como formas de PowerPoint');
+  assert.match(sx, /Planear/); assert.match(sx, /<a:hlinkClick r:id="[^"]+" action="ppaction:\/\/hlinksldjump"/);
+  assert.match(sx, /<p:bg><p:bgPr><a:blipFill/);
+  const chx = Object.keys(z.files).find((f) => /ppt\/charts\/chart\d+\.xml$/.test(f)); const cx = await z.file(chx).async('string');
+  assert.match(cx, /<c:grouping val="stacked"\/>/); assert.match(cx, /<c:showVal val="1"\/>/);
+  await reopen(w, path.join(out, 'fase2.pptx')); await wait(700);
+  s = await P(w, () => JSON.parse(JSON.stringify(window.__impresiona.pres)));
+  assert.equal(s.themeVar.colors.accent, '#2E9E5B'); assert.equal(s.slides[0].bgFx.type, 'grad');
+  assert.ok(s.slides[0].objects.some((o) => o.type === 'smartart')); assert.ok(s.slides[0].objects.some((o) => o.type === 'zoom'));
+  assert.match(s.slides[0].objects.find((o) => o.type === 'icon').src, /^data:image\/png/);
+  await P(w, () => { window.__shell.doc.name = 'fase2.odp'; return window.__shell.saveAsFormat('odp', 'odp'); }); await wait(300);
+  const zo = await JSZip.loadAsync(fs.readFileSync(path.join(out, 'fase2.odp')));
+  assert.ok(Object.keys(zo.files).some((f) => /Pictures\/smartart/.test(f)));
+  const svg = await zo.file(Object.keys(zo.files).find((f) => /Pictures\/smartart/.test(f))).async('string'); assert.match(svg, /<text[^>]*>.*Planear/);
+  if (hasSoffice) {
+    fs.mkdirSync(path.join(out, 'lo'), { recursive: true });
+    execFileSync('soffice', ['--headless', '--convert-to', 'pdf', '--outdir', path.join(out, 'lo'), path.join(out, 'fase2.pptx')], { stdio: 'ignore' });
+    assert.ok(fs.statSync(path.join(out, 'lo', 'fase2.pdf')).size > 4000);
+    const txt = py(`import subprocess;print(subprocess.run(['pdftotext','${path.join(out, 'lo', 'fase2.pdf')}','-'],capture_output=True,text=True).stdout)`);
+    if (txt) assert.match(txt, /Planear/);
+  }
+  log('.pptx con SmartArt en formas, Zoom con vínculo, fondo degradado, gráfico apilado; .odp con SmartArt; se reabre igual');
+}
+
 try {
   const w = await openApp('impresiona');
   if (!only || only === '1') await fase1(w);

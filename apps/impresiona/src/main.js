@@ -1,6 +1,6 @@
 // Impresiona — presentaciones de Mi Oficina MX. GPL-3.0-or-later
 import { OfficeShell, h, $, $$, icon, toast, modal, form, dropdown, closeDropdown, esc, api, colorPicker, t, localizeHtml } from '../../shared/office.js';
-import { THEMES, LAYOUTS, themeById, layoutObjects, PLACEHOLDER } from './themes.js';
+import { THEMES, LAYOUTS, themeById, themeOf, layoutObjects, PLACEHOLDER } from './themes.js';
 import { readPptx, writePptx } from './pptx.js';
 import { readCoreProps } from '../../shared/coreprops.js';
 import { CHART_TYPES, parseChartData, chartDataText, chartSvg } from './charts.js';
@@ -17,6 +17,8 @@ import * as DS from './diapositivas.js';
 import * as TBL from './tablas.js';
 import * as RV from './revisar.js';
 import * as TX from './texto.js';
+import * as DZ from './diseno.js';
+import { dataGrid } from '../../escribiente/src/graficos.js';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -38,7 +40,7 @@ const undoStack = [], redoStack = [];
 let masterMode = false, sorterMode = false;
 const slide = () => (masterMode ? (pres.master ||= { objects: [], footer: '', showNumber: false, showDate: false }) : pres.slides[cur]);
 const objById = (id) => slide().objects.find((o) => o.id === id);
-const theme = () => themeById(pres.theme);
+const theme = () => themeOf(pres);
 
 function commit(label, fn) {
   undoStack.push(JSON.stringify({ pres, cur }));
@@ -63,13 +65,13 @@ function objStyle(o, th) {
 function shapeSvg(o, th) { return OB.shapeSvg(o, th); }
 
 // mode: 'edit' | 'thumb' | 'show' | 'print'
-function renderSlide(s, mode = 'thumb') {
+function renderSlide(s, mode = 'thumb', depth = 0) {
   const th = theme();
   const { w: W, h: H } = pres.size;
-  const el = h('div', { class: `slide m-${mode}`, style: { width: `${W}px`, height: `${H}px`, background: s.bgImage ? `center/cover url("${s.bgImage}")` : (s.bg || th.band || th.bg) } });
-  if (!s.bg && !s.bgImage && th.id === 'claro') el.append(h('div', { class: 'deco', style: { background: th.accent } }));
+  const el = h('div', { class: `slide m-${mode}`, style: { width: `${W}px`, height: `${H}px`, background: s.bgImage ? `center/cover url("${s.bgImage}")` : s.bgFx ? DZ.bgCss(s.bgFx) : (s.bg || th.band || th.bg) } });
+  if (!s.bg && !s.bgImage && !s.bgFx && !s.hideMaster && th.id === 'claro') el.append(h('div', { class: 'deco', style: { background: th.accent } }));
   const isMaster = s === pres.master;
-  const master = !isMaster && pres.master ? pres.master : null;
+  const master = !isMaster && !s.hideMaster && pres.master ? pres.master : null;
   if (!isMaster) TZ.updateConnectors(s);
   const list = master ? [...master.objects.map((o) => ({ ...o, __m: true })), ...s.objects] : s.objects;
   for (const o of list) {
@@ -83,6 +85,9 @@ function renderSlide(s, mode = 'thumb') {
     if (o.anim && o.anim.type !== 'none' && mode === 'edit') box.append(h('span', { class: 'anim-badge', title: ANIM_NAMES[o.anim.type] }, String(o.anim.order || '')));
     if (o.type === 'image') box.append(h('img', { src: o.src, alt: '', draggable: 'false' }));
     if (o.type === 'equation') TX.equationBox(o, box, th);
+    if (o.type === 'smartart') box.innerHTML = DZ.smartArtSvg(o);
+    if (o.type === 'icon') DZ.iconBox(o, box, th);
+    if (o.type === 'zoom') DZ.zoomBox(o, box, mode, depth);
     if (o.type === 'shape') box.innerHTML = shapeSvg(o, th);
     if (o.type === 'table') {
       const t = h('table', { class: 'stable', style: { fontSize: `${st.size || 14}pt`, color: th.text } });
@@ -103,6 +108,7 @@ function renderSlide(s, mode = 'thumb') {
       box.append(txt);
     }
     OB.decorate(o, box, mode);
+    DZ.decorateFx(o, box);
     TX.decorateText(o, box);
     if (o.group && mode === 'edit') box.dataset.group = o.group;
     el.append(box);
@@ -165,6 +171,7 @@ function renderAll() {
   statusSlide.textContent = masterMode ? 'Vista Patrón' : `Diapositiva ${cur + 1} de ${pres.slides.length}`;
   renderAnimPanel();
   RV.refresh();
+  if (RV.panelOpen('designer')) DZ.renderIdeas();
   reflect();
 }
 function renderStage() {
@@ -221,6 +228,7 @@ function drawSelection(guides = []) {
     }
     selLayer.append(box);
   }
+  DZ.drawGuides(selLayer, scale);
   for (const g of guides) selLayer.append(h('div', { class: `guide ${g.axis}`, style: g.axis === 'v' ? { left: `${g.v * scale}px` } : { top: `${g.v * scale}px` } }));
 }
 function select(ids, add = false) {
@@ -267,8 +275,9 @@ function onStageDown(e) {
 function snap(o, dx, dy, ids) {
   const { w: W, h: H } = pres.size, th = 6 / scale;
   const others = slide().objects.filter((x) => !ids.has(x.id));
-  const xs = [0, W / 2, W, ...others.flatMap((x) => [x.x, x.x + x.w / 2, x.x + x.w])];
-  const ys = [0, H / 2, H, ...others.flatMap((x) => [x.y, x.y + x.h / 2, x.y + x.h])];
+  const gs = DZ.guideSnaps();
+  const xs = [0, W / 2, W, ...gs.xs, ...others.flatMap((x) => [x.x, x.x + x.w / 2, x.x + x.w])];
+  const ys = [0, H / 2, H, ...gs.ys, ...others.flatMap((x) => [x.y, x.y + x.h / 2, x.y + x.h])];
   const guides = [];
   const best = (cands, vals) => { let b = null; for (const c of cands) for (const v of vals) { const d = c - v.p; if (Math.abs(d) < th && (!b || Math.abs(d) < Math.abs(b.d))) b = { d, c }; } return b; };
   const nx = o.x + dx, ny = o.y + dy;
@@ -338,6 +347,8 @@ function onStageDbl(e) {
   const o = objById(objEl.dataset.id);
   if (o?.type === 'chart') { editChart(o); return; }
   if (o?.type === 'equation') { TX.editEquation(o); return; }
+  if (o?.type === 'smartart') { DZ.editSmartArt(o); return; }
+  if (o?.type === 'zoom') { const i = pres.slides.findIndex((x) => x.id === o.target); if (i >= 0) goto(i); return; }
   if (o && (o.type === 'text' || o.type === 'shape' || o.type === 'table')) startEditing(o.id, true, e);
 }
 function startEditing(id, placeCaret = true, ev = null) {
@@ -491,16 +502,36 @@ function insertChart(opts) {
   commit('Gráfico', () => slide().objects.push(o)); select([o.id]);
   return o;
 }
+// Insertar o editar un gráfico con su hoja de datos (como en PowerPoint)
 async function chartDialog(o) {
-  const v = await form(o ? 'Editar gráfico' : 'Insertar gráfico', [
-    { name: 'type', label: 'Tipo', type: 'select', value: o?.chartType || 'column', options: CHART_TYPES },
-    { name: 'title', label: 'Título', value: o?.title || '' },
-    { name: 'data', label: 'Datos (la primera fila son los nombres de las series; la primera columna, las categorías)', type: 'textarea', rows: 7, value: o ? chartDataText(o.data) : 'Categoría,Serie 1,Serie 2\nEne,10,14\nFeb,12,18\nMar,9,20\nAbr,15,22' },
-  ], o ? 'Aplicar' : 'Insertar');
-  return v;
+  const m = o ? { cats: [...(o.data?.cats || [])], series: clone(o.data?.series || []) } : { cats: ['Ene', 'Feb', 'Mar', 'Abr'], series: [{ name: 'Serie 1', values: [10, 12, 9, 15] }, { name: 'Serie 2', values: [14, 18, 20, 22] }] };
+  const type = h('select', { name: 'type' }, ...CHART_TYPES.map(([v, l]) => h('option', { value: v, selected: v === (o?.chartType || 'column') ? true : null }, t(l))));
+  const title = h('input', { name: 'title', value: o?.title || '' });
+  const labels = h('input', { type: 'checkbox', name: 'labels', checked: o?.labels ? true : null });
+  const legend = h('select', { name: 'legend' }, ...[['auto', 'Automática'], ['on', 'Mostrar'], ['off', 'Ocultar']].map(([v, l]) => h('option', { value: v, selected: v === (o?.legend === true ? 'on' : o?.legend === false ? 'off' : 'auto') ? true : null }, t(l))));
+  const g = dataGrid(m);
+  const prev = h('div', { class: 'gx-prev' });
+  const spec = () => ({ chartType: type.value, title: title.value, labels: labels.checked || undefined, legend: legend.value === 'on' ? true : legend.value === 'off' ? false : undefined, data: { cats: m.cats, series: m.series } });
+  const refresh = () => { g.read(); prev.innerHTML = chartSvg(spec(), theme(), 330, 210); };
+  const btn = (label, fn) => h('button', { class: 'btn', type: 'button', onclick: () => { g.read(); fn(); g.build(); refresh(); } }, t(label));
+  const tools = h('div', { class: 'gx-tools' },
+    btn('Agregar categoría', () => { m.cats.push(`${t('Categoría')} ${m.cats.length + 1}`); m.series.forEach((sr) => sr.values.push(null)); }),
+    btn('Quitar categoría', () => { if (m.cats.length > 1) { m.cats.pop(); m.series.forEach((sr) => sr.values.pop()); } }),
+    btn('Agregar serie', () => { m.series.push({ name: `${t('Serie')} ${m.series.length + 1}`, values: m.cats.map(() => null) }); }),
+    btn('Quitar serie', () => { if (m.series.length > 1) m.series.pop(); }),
+    btn('Cambiar filas y columnas', () => { const cats = m.series.map((sr) => sr.name); const series = m.cats.map((c, i) => ({ name: c, values: m.series.map((sr) => sr.values[i]) })); m.cats = cats; m.series = series; }));
+  const body = h('div', { class: 'gx-dlg', oninput: refresh, onchange: refresh },
+    h('div', { class: 'gx-row' }, h('label', { class: 'field' }, h('span', {}, t('Tipo de gráfico')), type), h('label', { class: 'field' }, h('span', {}, t('Título del gráfico')), title), h('label', { class: 'field' }, h('span', {}, t('Leyenda')), legend), h('label', { class: 'chk' }, labels, h('span', {}, t('Etiquetas de datos')))),
+    h('div', { class: 'gx-main' }, h('div', { class: 'gx-data' }, h('p', { class: 'gx-hint' }, t('Escriba o pegue los datos: la primera fila son los nombres de las series y la primera columna, las categorías. En Dispersión (XY), la primera serie son los valores de X.')), h('div', { class: 'gx-scroll' }, g.el), tools), prev));
+  refresh();
+  const ok = await modal({ title: t(o ? 'Editar datos del gráfico' : 'Insertar gráfico'), body, width: '900px', buttons: [{ label: 'Cancelar', value: null }, { label: o ? 'Aceptar' : 'Insertar', value: true, primary: true }] });
+  if (!ok) return null;
+  refresh();
+  if (!m.series.length || !m.cats.length) { toast('El gráfico no tiene datos.'); return null; }
+  return spec();
 }
-async function addChartUI() { const v = await chartDialog(null); if (v) insertChart({ type: v.type, title: v.title, data: v.data }); }
-async function editChart(o) { const v = await chartDialog(o); if (!v) return; commit('Editar gráfico', () => { const t = objById(o.id); t.chartType = v.type; t.title = v.title; t.data = parseChartData(v.data); }); }
+async function addChartUI() { const v = await chartDialog(null); if (v) { const o = insertChart({ type: v.chartType, title: v.title, data: v.data }); commit('Gráfico', () => { const x = objById(o.id); if (v.labels) x.labels = true; if (v.legend != null) x.legend = v.legend; }); } }
+async function editChart(o) { const v = await chartDialog(o); if (!v) return; commit('Editar gráfico', () => { const x = objById(o.id); x.chartType = v.chartType; x.title = v.title; x.data = clone(v.data); if (v.labels) x.labels = true; else delete x.labels; if (v.legend != null) x.legend = v.legend; else delete x.legend; }); }
 
 // ------------------------------------------------------------------ patrón de diapositivas
 function toggleMaster(on = !masterMode) {
@@ -908,12 +939,30 @@ async function onCommand(cmd, arg) {
     case 'grow': return applyFontSize(SIZES.find((s) => s > (objById([...selected][0])?.style?.size || 20)) || 96);
     case 'shrink': return applyFontSize([...SIZES].reverse().find((s) => s < (objById([...selected][0])?.style?.size || 20)) || 10);
     case 'textColor': if (!textCmd('foreColor', arg)) styleObjs({ color: arg === 'transparent' ? undefined : arg }); return;
-    case 'fill': return styleObjs({ fill: arg === 'transparent' ? null : arg });
+    case 'fill': if (arg !== 'transparent' && selObjs().length && selObjs().every((o) => o.type === 'icon')) return DZ.recolorIcons(arg); return styleObjs({ fill: arg === 'transparent' ? null : arg });
     case 'stroke': return styleObjs({ stroke: arg === 'transparent' ? null : arg, strokeW: arg === 'transparent' ? 0 : (objById([...selected][0])?.style?.strokeW || 2) });
     case 'front': case 'back': case 'left': case 'hcenter': case 'right': case 'top': case 'vcenter': case 'bottom': return arrange(cmd);
     case 'delete': return deleteSelected();
-    case 'background': return commit('Fondo', () => { slide().bg = arg === 'transparent' ? null : arg; slide().bgImage = null; });
-    case 'bgAll': return commit('Fondo', () => { const bg = slide().bg; pres.slides.forEach((s) => { s.bg = bg; }); });
+    case 'background': return commit('Fondo', () => { slide().bg = arg === 'transparent' ? null : arg; slide().bgImage = null; delete slide().bgFx; });
+    case 'bgAll': return commit('Fondo', () => { const { bg, bgImage, bgFx, hideMaster } = slide(); pres.slides.forEach((s) => { s.bg = bg; s.bgImage = bgImage || null; if (bgFx) s.bgFx = clone(bgFx); else delete s.bgFx; if (hideMaster) s.hideMaster = true; else delete s.hideMaster; }); });
+    // ---- fase 2 de PowerPoint: diseño, ilustraciones, dibujar
+    case 'bgFormat': return DZ.backgroundDialog();
+    case 'designer': return RV.panelOpen('designer') ? RV.closePanel() : DZ.designerPane();
+    case 'smartArt': return DZ.insertSmartArt();
+    case 'icons': return DZ.iconsDialog();
+    case 'zoomSummary': return DZ.zoomDialog('summary');
+    case 'zoomSlide': return DZ.zoomDialog('slide');
+    case 'zoomSection': return DZ.zoomDialog('section');
+    case 'convertSmartArt': return DZ.convertToSmartArt(arg || 'lista');
+    case 'editSmartArt': { const o = selObjs().find((x) => x.type === 'smartart'); return o ? DZ.editSmartArt(o) : toast('Selecciona un SmartArt.'); }
+    case 'eyedropper': return DZ.eyedropper(arg || 'fill');
+    case 'guides': shell.ribbon.setOn('guides', DZ.toggleGuides()); return;
+    case 'inkSelect': DZ.stopInk(); shell.ribbon.setOn('inkSelect', true); setTimeout(() => shell.ribbon.setOn('inkSelect', false), 400); return;
+    case 'inkEraser': return DZ.startEraser();
+    case 'inkClear': return DZ.clearInk(false);
+    case 'inkClearAll': return DZ.clearInk(true);
+    case 'pen0': case 'pen1': case 'pen2': case 'pen3': case 'pen4': case 'pen5': case 'pen6': return DZ.pen(Number(cmd.slice(3)));
+    case 'iconColor': return DZ.recolorIcons(arg);
     case 'size169': return setSize(pres.size.w >= pres.size.h ? 960 : 540, pres.size.w >= pres.size.h ? 540 : 960, { sizeName: 'screen169' });
     case 'size43': return setSize(pres.size.w >= pres.size.h ? 960 : 720, pres.size.w >= pres.size.h ? 720 : 960, { sizeName: 'screen43' });
     case 'slideSize': return slideSizeDialog();
@@ -1058,16 +1107,24 @@ const TABS = [
     { label: 'Tablas', items: [{ cmd: 'insertTable', label: 'Tabla', icon: 'table', size: 'lg' }] },
     { label: 'Imágenes', items: [{ cmd: 'insertImage', label: 'Imagen', icon: 'image', size: 'lg' }, { cmd: 'photoAlbum', label: 'Álbum fotográfico', icon: 'slideDup', size: 'lg' }] },
     { label: 'Multimedia', items: [{ cmd: 'insertVideo', label: 'Video', icon: 'present', size: 'lg' }, { cmd: 'insertAudio', label: 'Audio', icon: 'notes', size: 'lg' }, { cmd: 'insertCamera', label: 'Cámara en vivo', icon: 'image', size: 'lg' }] },
-    { label: 'Ilustraciones', items: [{ cmd: 'shapes', label: 'Formas', icon: 'star', size: 'lg', menu: shapeMenu }, { cmd: 'drawMenu', label: 'Líneas y conectores', icon: 'line', size: 'lg', menu: drawMenu }, { cmd: 'chart', label: 'Gráfico', icon: 'chart', size: 'lg' }] },
+    { label: 'Ilustraciones', items: [{ cmd: 'shapes', label: 'Formas', icon: 'star', size: 'lg', menu: shapeMenu }, { cmd: 'drawMenu', label: 'Líneas y conectores', icon: 'line', size: 'lg', menu: drawMenu }, { cmd: 'icons', label: 'Iconos', icon: 'icons', size: 'lg' }, { cmd: 'smartArt', label: 'SmartArt', icon: 'smartart', size: 'lg', split: () => DZ.smartArtMenu() }, { cmd: 'chart', label: 'Gráfico', icon: 'chart', size: 'lg' }] },
+    { label: 'Vínculos y acciones', items: [{ cmd: 'zoomMenu', label: 'Zoom', icon: 'zoomIn', size: 'lg', menu: () => [{ label: 'Zoom de resumen', run: () => onCommand('zoomSummary') }, { label: 'Zoom de sección', run: () => onCommand('zoomSection') }, { label: 'Zoom de diapositiva', run: () => onCommand('zoomSlide') }] }, { cmd: 'actionMenu', label: 'Botones de acción', icon: 'present', size: 'lg', menu: () => DZ.actionMenu() }] },
     { label: 'Encabezado y pie', items: [{ cmd: 'footer', label: 'Pie y número', icon: 'footer', size: 'lg' }] },
     { label: 'Texto', items: [{ cmd: 'textbox', label: 'Cuadro de texto', icon: 'textbox', size: 'lg' }, { cmd: 'wordArtMenu', label: 'WordArt', icon: 'textFx', size: 'lg', menu: () => TX.wordArtMenu() }, { cmd: 'fieldMenu', label: 'Campo', icon: 'func', size: 'lg', menu: () => DS.fieldMenu() }] },
     { label: 'Símbolos', items: [{ cmd: 'equation', label: 'Ecuación', icon: 'func', size: 'lg' }, { cmd: 'symbolMenu', label: 'Símbolo', icon: 'symbol', size: 'lg', menu: () => TX.symbolMenu() }] },
     { label: 'Comentarios', items: [{ cmd: 'newComment', label: 'Comentario', icon: 'comment', size: 'lg' }] },
     { label: 'Vínculos', items: [{ cmd: 'objLink', label: 'Hipervínculo', icon: 'link', size: 'lg', kbd: 'Ctrl+K' }] },
   ] },
+  { id: 'draw', label: 'Dibujar', groups: [
+    { label: 'Herramientas de dibujo', items: [{ cmd: 'inkSelect', label: 'Seleccionar', icon: 'cursor', size: 'lg' }, { cmd: 'inkEraser', label: 'Borrador', icon: 'eraser', size: 'lg' }, ...DZ.PENS.map(([n, c], i) => ({ cmd: `pen${i}`, title: n, label: ['Negro', 'Rojo', 'Azul', 'Lápiz', 'Amarillo', 'Verde', 'Rosa'][i], icon: i >= 4 ? 'highlight' : 'pen', size: 'lg', swatch: c }))] },
+    { label: 'Editar', items: [{ cmd: 'inkClear', label: 'Borrar entintado', icon: 'trash', size: 'lg', split: () => [{ label: 'Borrar el entintado de esta diapositiva', run: () => onCommand('inkClear') }, { label: 'Borrar todo el entintado de la presentación', run: () => onCommand('inkClearAll') }] }] },
+    { label: 'Convertir', items: [{ cmd: 'drawFreehand', label: 'Forma libre', icon: 'brush', size: 'lg' }] },
+  ] },
   { id: 'design', label: 'Diseño', groups: [
     { label: 'Temas', items: [{ render: themeGallery }] },
-    { label: 'Personalizar', items: [{ cmd: 'size', label: 'Tamaño de diapositiva', icon: 'pageSetup', size: 'lg', menu: sizeMenu }, { cmd: 'background', label: 'Fondo', icon: 'background', size: 'lg', color: true, colorValue: '#FFFFFF', colorOpts: { noneLabel: 'Fondo del tema' } }, { cmd: 'bgAll', label: 'Fondo a todas', icon: 'slideDup', size: 'lg' }] },
+    { label: 'Variantes', items: [{ stack: [{ cmd: 'themeColors', label: 'Colores', icon: 'fill', showLabel: true, menu: () => DZ.colorsMenu() }, { cmd: 'themeFonts', label: 'Fuentes', icon: 'fontLetters', showLabel: true, menu: () => DZ.fontsMenu() }] }] },
+    { label: 'Personalizar', items: [{ cmd: 'size', label: 'Tamaño de diapositiva', icon: 'pageSetup', size: 'lg', menu: sizeMenu }, { cmd: 'bgFormat', label: 'Formato del fondo', icon: 'background', size: 'lg' }, { stack: [{ cmd: 'background', label: 'Color de fondo', icon: 'fill', showLabel: true, color: true, colorValue: '#FFFFFF', colorOpts: { noneLabel: 'Fondo del tema' } }, { cmd: 'bgAll', label: 'Aplicar fondo a todas', icon: 'slideDup', showLabel: true }] }] },
+    { label: 'Diseñador', items: [{ cmd: 'designer', label: 'Ideas de diseño', icon: 'designer', size: 'lg' }] },
   ] },
   { id: 'trans', label: 'Transiciones', groups: [
     { label: 'Vista previa', items: [{ cmd: 'previewTrans', label: 'Vista previa', icon: 'present', size: 'lg' }] },
@@ -1096,7 +1153,7 @@ const TABS = [
   { id: 'view', label: 'Vista', groups: [
     { label: 'Vistas', items: [{ cmd: 'sorter', label: 'Clasificador', icon: 'columns', size: 'lg' }, { cmd: 'outline', label: 'Esquema', icon: 'bullets', size: 'lg' }, { cmd: 'navigator', label: 'Navegador', icon: 'find', size: 'lg', kbd: 'Ctrl+Mayús+F5' }, { cmd: 'master', label: 'Patrón de diapositivas', icon: 'layout', size: 'lg' }] },
     { label: 'Secciones', items: [{ stack: [{ cmd: 'addSection', label: 'Agregar sección', icon: 'plus', showLabel: true }, { cmd: 'renameSection', label: 'Cambiar nombre', icon: 'textbox', showLabel: true }] }] },
-    { label: 'Cuadrícula', items: [{ stack: [{ cmd: 'grid', label: 'Mostrar cuadrícula', icon: 'table', showLabel: true }, { cmd: 'snapGrid', label: 'Ajustar a la cuadrícula', icon: 'alignObj', showLabel: true }, { cmd: 'gridOpts', label: 'Opciones…', icon: 'pageSetup', showLabel: true }] }] },
+    { label: 'Cuadrícula', items: [{ stack: [{ cmd: 'grid', label: 'Mostrar cuadrícula', icon: 'table', showLabel: true }, { cmd: 'snapGrid', label: 'Ajustar a la cuadrícula', icon: 'alignObj', showLabel: true }, { cmd: 'gridOpts', label: 'Opciones…', icon: 'pageSetup', showLabel: true }] }, { stack: [{ cmd: 'guides', label: 'Guías', icon: 'alignObj', showLabel: true, split: () => DZ.guidesMenu() }] }] },
     { label: 'Zoom', items: [{ cmd: 'zoomReset', label: 'Ajustar', icon: 'zoomIn', size: 'lg' }, { cmd: 'zoomIn', label: 'Acercar', icon: 'zoomIn', size: 'lg' }, { cmd: 'zoomOut', label: 'Alejar', icon: 'zoomOut', size: 'lg' }] },
   ] },
   { id: 'camera', label: 'Cámara', contextual: true, groups: [
@@ -1112,6 +1169,8 @@ const TABS = [
     { label: 'Opciones', items: [{ cmd: 'mediaOptions', label: 'Opciones de reproducción', icon: 'present', size: 'lg' }, { cmd: 'captions', label: 'Subtítulos', icon: 'textbox', size: 'lg' }] },
   ] },
   { id: 'format', label: 'Formato de forma', contextual: true, groups: [
+    { label: 'Insertar formas', items: [{ cmd: 'changeShape', label: 'Cambiar forma', icon: 'star', size: 'lg', menu: () => DZ.changeShapeMenu() }, { cmd: 'convertSmartArtMenu', label: 'Convertir en SmartArt', icon: 'smartart', size: 'lg', menu: () => DZ.convertMenu() }] },
+    { label: 'Estilos rápidos', items: [{ cmd: 'quickStyles', label: 'Estilos de forma', icon: 'fill', size: 'lg', menu: () => DZ.quickStyleMenu() }, { cmd: 'shapeEffects', label: 'Efectos', icon: 'textFx', size: 'lg', menu: () => DZ.effectsMenu() }, { cmd: 'eyedropper', label: 'Cuentagotas', icon: 'eyedropper', size: 'lg', split: () => [{ label: 'Color de relleno', run: () => onCommand('eyedropper', 'fill') }, { label: 'Color de contorno', run: () => onCommand('eyedropper', 'stroke') }, { label: 'Color de fuente', run: () => onCommand('eyedropper', 'text') }] }] },
     { label: 'Estilos', items: [{ cmd: 'fill', label: 'Relleno', icon: 'fill', size: 'lg', color: true, colorValue: '#DC3A63' }, { cmd: 'stroke', label: 'Contorno', icon: 'rect', size: 'lg', color: true, colorValue: '#1D2030' }, { stack: [{ cmd: 'areaDlg', label: 'Área…', icon: 'fill', showLabel: true }, { cmd: 'lineDlg', label: 'Línea…', icon: 'line', showLabel: true }, { cmd: 'textDlg', label: 'Texto…', icon: 'textbox', showLabel: true }] }, { cmd: 'painter', label: 'Clonar formato', icon: 'brush', size: 'lg' }] },
     { label: 'Organizar', items: [{ cmd: 'front', label: 'Al frente', icon: 'front', size: 'lg', split: () => [{ label: 'Traer al frente', run: () => arrange('front') }, { label: 'Traer adelante', kbd: 'Ctrl++', run: () => OB.zStep(1) }] }, { cmd: 'back', label: 'Al fondo', icon: 'back', size: 'lg', split: () => [{ label: 'Enviar al fondo', run: () => arrange('back') }, { label: 'Enviar atrás', kbd: 'Ctrl+-', run: () => OB.zStep(-1) }] }, { cmd: 'align', label: 'Alinear', icon: 'alignObj', size: 'lg', menu: arrangeMenu }, { stack: [{ cmd: 'group', label: 'Agrupar', icon: 'group', showLabel: true }, { cmd: 'ungroup', label: 'Desagrupar', icon: 'close', showLabel: true }, { cmd: 'rotateMenu', label: 'Girar y voltear', icon: 'recover', showLabel: true, menu: rotateMenu }, { cmd: 'duplicateObj', label: 'Duplicar…', icon: 'copy', showLabel: true, kbd: 'Mayús+F3' }] }, { cmd: 'delete', label: 'Eliminar', icon: 'trash', size: 'lg' }] },
     { label: 'Puntos y conectores', items: [{ stack: [{ cmd: 'editPoints', label: 'Editar puntos', icon: 'alignObj', showLabel: true, kbd: 'F8' }, { cmd: 'closeObj', label: 'Cerrar objeto', icon: 'rect', showLabel: true }, { cmd: 'smoothObj', label: 'Suavizar', icon: 'line', showLabel: true }] }, { cmd: 'connKind', label: 'Tipo de conector', icon: 'arrow', size: 'lg', menu: () => [{ label: 'En ángulo', run: () => onCommand('connElbow') }, { label: 'Recto', run: () => onCommand('connStraight') }, { label: 'Curvo', run: () => onCommand('connCurved') }] }] },
@@ -1136,6 +1195,7 @@ F4.init({ getPres: () => pres, slide: () => slide(), commit, select, center, uid
 F3.init({ getPres: () => pres, slide: () => slide(), commit, select, center, uid, renderAll, runShow, renderSlide, prepareShow, goto: (i) => goto(Math.min(i, pres.slides.length - 1)), docName: () => shell.doc.name });
 RV.init({ getPres: () => pres, cur: () => cur, goto, slide: () => slide(), commit, select, selObjs: () => selObjs(), renderAll, theme, get shell() { return shell; }, stageWrap: () => stageWrap, uid, stopEditing: () => { if (editing) stopEditing(); }, objName: (o) => NV.objName(o, slide().objects.indexOf(o)), nameDialog: () => NV.nameDialog(), tblOpts: (o) => TBL.opts(o) });
 TX.init({ slide: () => slide(), commit, select, selObjs: () => selObjs(), center, uid, editingId: () => editing, textCmd, tinOf: () => editing && slideEl.querySelector(`[data-id="${editing}"] .tin`), syncEditing, renderAll, styleObjs, theme });
+DZ.init({ getPres: () => pres, cur: () => cur, slide: () => slide(), commit, select, selObjs: () => selObjs(), center, uid, renderSlide, renderAll, theme, goto, newSlide, stopEditing: () => { if (editing) stopEditing(); }, get shell() { return shell; }, stageWrap: () => stageWrap, shapes: () => OB.SHAPES, openPanel: (...a) => RV.openPanel(...a), onCommand: (c, a) => onCommand(c, a), startTool: (k, o) => TZ.startTool(k, o), cancelTool: () => TZ.cancel(), stage: () => stage });
 shell = new OfficeShell({ appId: 'impresiona', appName: 'Impresiona', logo: '../shared/img/impresiona.svg', tabs: TABS, adapter });
 shell.ribbon.onRender = () => setTimeout(reflect, 0);
 buildWorkspace(shell.workspace);
@@ -1152,4 +1212,4 @@ shell.start();
 addEventListener('keydown', (e) => { if (e.altKey && e.key === 'F5') { e.preventDefault(); presenter(cur); } if (e.key === 'F7' && !$('.modal-back') && !$('.show')) { e.preventDefault(); if (e.shiftKey) RV.thesaurus(); else RV.spelling(); } });
 document.addEventListener('selectionchange', () => TX.saveRange());
 }
-window.__impresiona = { RV, TX, DS, TBL, NV, TZ, theme, get pres() { return pres; }, set pres(p) { pres = p; }, get cur() { return cur; }, F: { insertChart }, F3, F4, presenter, renderAll, present, onCommand, buildPrint, select, startEditing, stopEditing, goto, OB, selected: () => [...selected] };
+window.__impresiona = { RV, TX, DZ, DS, TBL, NV, TZ, theme, get pres() { return pres; }, set pres(p) { pres = p; }, get cur() { return cur; }, F: { insertChart }, F3, F4, presenter, renderAll, present, onCommand, buildPrint, select, startEditing, stopEditing, goto, OB, selected: () => [...selected] };

@@ -11,17 +11,17 @@ const P = () => C.getPres();
 
 // ================================================================ panel lateral (uno a la vez)
 let panel = null; let panelKind = '';
-function openPanel(kind, title, body, onClose) {
+export function openPanel(kind, title, body, onClose) {
   if (!panel) { panel = h('aside', { class: 'animpanel rv-panel', hidden: true }); C.stageWrap().parentElement.append(panel); }
   panel.hidden = false; panelKind = kind; panel._onClose = onClose;
   panel.replaceChildren(h('div', { class: 'sp-head' }, h('b', {}, t(title)), h('button', { class: 'rb sm', title: t('Cerrar'), html: icon('close', 16), onclick: () => closePanel() })), body);
-  ['spell', 'thesaurus', 'a11y', 'comments'].forEach((k) => C.shell.ribbon.setOn(k === 'comments' ? 'showComments' : k === 'a11y' ? 'a11yCheck' : k, k === kind));
+  ['spell', 'thesaurus', 'a11y', 'comments', 'designer'].forEach((k) => C.shell.ribbon.setOn(k === 'comments' ? 'showComments' : k === 'a11y' ? 'a11yCheck' : k, k === kind));
   return panel;
 }
 export function closePanel() {
   if (!panel || panel.hidden) return;
   const f = panel._onClose; panel._onClose = null; panel.hidden = true; panelKind = '';
-  ['spell', 'thesaurus', 'a11yCheck', 'showComments'].forEach((k) => C.shell.ribbon.setOn(k, false));
+  ['spell', 'thesaurus', 'a11yCheck', 'showComments', 'designer'].forEach((k) => C.shell.ribbon.setOn(k, false));
   f?.();
 }
 export const panelOpen = (kind) => !!panel && !panel.hidden && (!kind || panelKind === kind);
@@ -67,7 +67,7 @@ function setString(u, k, start, end, text) {
 const plain = (html) => parseHtml(html).textContent;
 export function slideText(s, { notes = false } = {}) {
   const parts = [];
-  for (const o of s.objects) { if (o.html) parts.push(plain(o.html)); if (o.type === 'table') parts.push(o.rows.map((r) => r.filter((c) => !c.hidden).map((c) => c.text).join(' ')).join('\n')); }
+  for (const o of s.objects) { if (o.html) parts.push(plain(o.html)); if (o.type === 'smartart') parts.push((o.items || []).map((i) => i.text).join('\n')); if (o.type === 'table') parts.push(o.rows.map((r) => r.filter((c) => !c.hidden).map((c) => c.text).join(' ')).join('\n')); }
   if (notes && s.notes) parts.push(s.notes);
   return parts.filter((x) => x && x.trim()).join('\n');
 }

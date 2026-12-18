@@ -8,8 +8,16 @@ export const THEMES = [
   { id: 'papel', name: 'Papel', bg: '#F7F1E6', title: '#3B2A1A', text: '#5A4632', accent: '#B9481A', accent2: '#2F6F5E', titleFont: 'Georgia', bodyFont: 'Georgia', band: null },
   { id: 'cielo', name: 'Cielo', bg: '#EEF6FD', title: '#0D3B66', text: '#2E4A62', accent: '#1F8FD6', accent2: '#F08A24', titleFont: 'Inter', bodyFont: 'Inter', band: null },
   { id: 'carbon', name: 'Carbón', bg: '#22252B', title: '#F5F5F5', text: '#BFC3CC', accent: '#2ED3A0', accent2: '#FF6B8B', titleFont: 'Inter', bodyFont: 'Inter', band: null },
+  { id: 'faceta', name: 'Faceta', bg: '#FFFFFF', title: '#1E5631', text: '#3B4A40', accent: '#5FA34B', accent2: '#2E7D9E', titleFont: 'Montserrat', bodyFont: 'Open Sans', band: 'linear-gradient(160deg,#FFFFFF 0%,#FFFFFF 78%,#E4F2DF 78%,#E4F2DF 100%)' },
+  { id: 'ion', name: 'Ion', bg: '#0F4C5C', title: '#FFFFFF', text: '#D6EEF2', accent: '#FB8B24', accent2: '#E36414', titleFont: 'Montserrat', bodyFont: 'Open Sans', band: 'linear-gradient(90deg,#0B3A47 0%,#0F4C5C 22%)' },
+  { id: 'retrospectiva', name: 'Retrospectiva', bg: '#FAF7F2', title: '#2B2B2B', text: '#4A4A4A', accent: '#C0392B', accent2: '#D4A017', titleFont: 'EB Garamond', bodyFont: 'Lato', band: null },
+  { id: 'galeria', name: 'Galería', bg: '#F4F4F4', title: '#111111', text: '#444444', accent: '#111111', accent2: '#B08D57', titleFont: 'Georgia', bodyFont: 'Inter', band: null },
+  { id: 'berlin', name: 'Berlín', bg: '#1B1B1B', title: '#FFFFFF', text: '#DDDDDD', accent: '#E85D04', accent2: '#FFBA08', titleFont: 'Rubik', bodyFont: 'Karla', band: 'linear-gradient(180deg,#E85D04 0,#E85D04 10px,#1B1B1B 10px)' },
+  { id: 'marina', name: 'Marina', bg: '#FFFFFF', title: '#0B3D91', text: '#26344F', accent: '#0B3D91', accent2: '#C9A227', titleFont: 'Liberation Serif', bodyFont: 'Liberation Sans', band: 'linear-gradient(180deg,#0B3D91 0,#0B3D91 14px,#C9A227 14px,#C9A227 18px,#FFFFFF 18px)' },
 ];
 export const themeById = (id) => THEMES.find((t) => t.id === id) || THEMES[0];
+// Tema con sus variantes de colores y fuentes (Diseño > Variantes)
+export const themeOf = (pres) => { const b = themeById(pres?.theme); const v = pres?.themeVar; return v ? { ...b, ...(v.colors || {}), ...(v.fonts || {}) } : b; };
 
 export const LAYOUTS = [
   { id: 'title', name: 'Diapositiva de título' },
