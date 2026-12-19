@@ -5,6 +5,25 @@ import { dateToSerial, isDateFormat } from './format.js';
 import { DEF_W, DEF_H, parseRange, colName } from './workbook.js';
 import { errorEnglish } from './i18n.js';
 
+// 0.22: tamaños de papel, encabezado y pie de página (&L &C &R) y otros datos de la hoja
+export const PAPER_CODE = { letter: 1, tabloid: 3, legal: 5, executive: 7, a3: 8, a4: 9, a5: 11 };
+// funciones posteriores a Excel 2007: en el archivo llevan el prefijo _xlfn. (si no, Excel muestra #¿NOMBRE?)
+const XLFN = new Set(('XLOOKUP XMATCH SORTBY UNIQUE SEQUENCE RANDARRAY LET LAMBDA MAP REDUCE SCAN BYROW BYCOL MAKEARRAY ISOMITTED TAKE DROP VSTACK HSTACK TOCOL TOROW WRAPROWS WRAPCOLS CHOOSECOLS CHOOSEROWS EXPAND TEXTSPLIT TEXTBEFORE TEXTAFTER VALUETOTEXT ARRAYTOTEXT IFS SWITCH MAXIFS MINIFS CONCAT TEXTJOIN IFNA XOR DAYS ISOWEEKNUM NUMBERVALUE AGGREGATE IMAGE REGEXTEST REGEXEXTRACT REGEXREPLACE GROUPBY PIVOTBY PERCENTOF TRIMRANGE ENCODEURL SHEET SHEETS FORMULATEXT ISFORMULA BITAND BITOR BITXOR BITLSHIFT BITRSHIFT COMBINA ARABIC BASE DECIMAL ACOT ACOTH COT COTH CSC CSCH SEC SECH UNICHAR UNICODE RRI PDURATION GAMMA GAUSS PHI SKEW.P ' +
+  'STDEV.S STDEV.P VAR.S VAR.P MODE.SNGL MODE.MULT RANK.EQ RANK.AVG PERCENTILE.INC PERCENTILE.EXC QUARTILE.INC QUARTILE.EXC PERCENTRANK.INC PERCENTRANK.EXC NORM.DIST NORM.INV NORM.S.DIST NORM.S.INV LOGNORM.DIST LOGNORM.INV T.DIST T.DIST.2T T.DIST.RT T.INV T.INV.2T T.TEST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT CHISQ.TEST BETA.DIST BETA.INV BINOM.DIST BINOM.INV BINOM.DIST.RANGE EXPON.DIST GAMMA.DIST GAMMA.INV GAMMALN.PRECISE HYPGEOM.DIST NEGBINOM.DIST POISSON.DIST WEIBULL.DIST Z.TEST CONFIDENCE.NORM CONFIDENCE.T COVARIANCE.P COVARIANCE.S ' +
+  'FORECAST.ETS FORECAST.ETS.CONFINT FORECAST.ETS.SEASONALITY FORECAST.ETS.STAT FORECAST.LINEAR CEILING.MATH CEILING.PRECISE FLOOR.MATH FLOOR.PRECISE ISO.CEILING NETWORKDAYS.INTL WORKDAY.INTL ERF.PRECISE ERFC.PRECISE').split(' '));
+const XLWS = new Set(['FILTER', 'SORT']);
+export function xlfn(f) { return f.split(/("(?:[^"]|"")*")/).map((p, i) => (i % 2 ? p : p.replace(/(?<![\w.])([A-Z][A-Z0-9.]*)(\s*\()/g, (m, n, b) => (XLWS.has(n) ? `_xlfn._xlws.${n}${b}` : XLFN.has(n) ? `_xlfn.${n}${b}` : m)).replace(/([,(]\s*)(SUM|AVERAGE|COUNT|COUNTA|MAX|MIN|PRODUCT|MEDIAN|STDEV\.S|VAR\.S|PERCENTOF|ARRAYTOTEXT)(\s*[,)])/g, (m, a, n, b) => `${a}_xleta.${n}${b}`))).join(''); }
+export const unxlfn = (f) => String(f).replace(/_xlfn\._xlws\.|_xlfn\.|_xlws\.|_xleta\./g, '');
+const X22_KEYS = ['view', 'hiddenCols', 'breaks', 'shapes', 'comments', 'checkboxes', 'customViews', 'tableDesign', 'timelines', 'background'];
+const HF_TOK = [['{pagina}', '&P'], ['{paginas}', '&N'], ['{fecha}', '&D'], ['{hora}', '&T'], ['{archivo}', '&F'], ['{hoja}', '&A'], ['{ruta}', '&Z']];
+function hfCode(p) { const enc = (x) => HF_TOK.reduce((s, [a, b]) => s.split(a).join(b), String(x || '').replace(/&/g, '&&')); return `${p.l ? `&L${enc(p.l)}` : ''}${p.c ? `&C${enc(p.c)}` : ''}${p.r ? `&R${enc(p.r)}` : ''}`; }
+function hfParse(code) {
+  const out = { l: '', c: '', r: '' }; let cur = 'c';
+  const dec = (x) => HF_TOK.reduce((s, [a, b]) => s.split(b).join(a), x).replace(/&"[^"]*"/g, '').replace(/&\d+/g, '').replace(/&[BIUSEXYKO]/g, '').replace(/&&/g, '&');
+  String(code).split(/(&[LCR])/).forEach((part) => { const m = /^&([LCR])$/.exec(part); if (m) cur = m[1].toLowerCase(); else if (part) out[cur] += part; });
+  return { l: dec(out.l), c: dec(out.c), r: dec(out.r) };
+}
+
 const META_SHEET = '_calcula_datos';
 const argbToHex = (argb) => (argb && /^[0-9A-F]{8}$/i.test(argb) ? `#${argb.slice(2)}` : (argb && /^[0-9A-F]{6}$/i.test(argb) ? `#${argb}` : null));
 const hexToArgb = (hex) => (hex && hex.startsWith('#') ? `FF${hex.slice(1).toUpperCase().padEnd(6, '0').slice(0, 6)}` : undefined);
@@ -30,7 +49,7 @@ export async function readXlsx(wb, bytes) {
         let fmt = cell.numFmt && cell.numFmt !== 'General' ? cell.numFmt : null;
         if (v && typeof v === 'object') {
           if (v instanceof Date) { v = dateToSerial(v); if (!fmt || !isDateFormat(fmt)) fmt = 'dd/mm/yyyy'; }
-          else if ('formula' in v || 'sharedFormula' in v) { const f = cell.formula; v = f ? `=${f}` : (v.result ?? null); }
+          else if ('formula' in v || 'sharedFormula' in v) { const f = cell.formula; v = f ? `=${unxlfn(f)}` : (v.result ?? null); }
           else if ('richText' in v) v = v.richText.map((t) => t.text).join('');
           else if ('text' in v && 'hyperlink' in v) v = v.text;
           else if ('error' in v) v = v.error;
@@ -69,7 +88,7 @@ export async function readXlsx(wb, bytes) {
     const data = Array.from({ length: rows.length }, (_, i) => rows[i] || []);
     wb.hf.setSheetContent(s.id, data);
     // tamaños
-    (ws.columns || []).forEach((col, i) => { if (col && col.width && Math.abs(col.width - 8.43) > 0.2) s.colW.set(i, Math.round(col.width * 7 + 5)); if (col?.hidden) s.colW.set(i, 0); });
+    (ws.columns || []).forEach((col, i) => { if (col && col.width && Math.abs(col.width - 8.43) > 0.2) s.colW.set(i, Math.round(col.width * 7 + 5)); if (col?.hidden) { if (col.outlineLevel) s.colW.set(i, 0); else { s.x3 ||= {}; s.x3.hiddenCols = [...(s.x3.hiddenCols || []), i]; } } });
     ws.eachRow({ includeEmpty: true }, (row, rn) => { if (row.height && Math.abs(row.height - 15) > 0.5) s.rowH.set(rn - 1, Math.round(row.height * 4 / 3)); if (row.hidden) s.hiddenRows.add(rn - 1); });
     // combinadas
     const merges = ws.model?.merges || [];
@@ -77,6 +96,8 @@ export async function readXlsx(wb, bytes) {
     // inmovilizar
     const v = (ws.views || [])[0];
     if (v && v.state === 'frozen') s.freeze = { rows: v.ySplit || 0, cols: v.xSplit || 0 };
+    if (v && (v.showGridLines === false || v.showRowColHeaders === false || v.style === 'pageBreakPreview')) { s.x3 ||= {}; s.x3.view = { ...(v.showGridLines === false ? { grid: false } : {}), ...(v.showRowColHeaders === false ? { headings: false } : {}), ...(v.style === 'pageBreakPreview' ? { mode: 'pagebreak' } : {}) }; }
+    const rb = ws.rowBreaks || ws.model?.rowBreaks || []; if (rb.length) { s.x3 ||= {}; s.x3.breaks = { rows: rb.map((b) => Number(b.id)).filter((n) => n > 0), cols: [] }; }
     const tc = ws.properties?.tabColor?.argb; if (tc) { s.x3 ||= {}; s.x3.tabColor = `#${tc.slice(-6)}`; }
     if (ws.state === 'hidden' || ws.state === 'veryHidden') { s.x3 ||= {}; s.x3.hidden = true; }
     const u = wb.usedRange(s); s.nRows = Math.max(1000, u.r2 + 200); s.nCols = Math.max(52, u.c2 + 20);
@@ -96,7 +117,13 @@ export async function readXlsx(wb, bytes) {
     // protección e impresión
     if (ws.sheetProtection?.sheet) s.protected = { password: '' };
     const pg = ws.pageSetup || {};
-    s.pageSetup = { orientation: pg.orientation || 'auto', fit: pg.fitToPage ? (pg.fitToHeight === 0 ? 'width' : 'page') : 'none', titleRows: pg.printTitlesRow || '', gridlines: !!pg.showGridLines || true };
+    s.pageSetup = { orientation: pg.orientation || 'auto', fit: pg.fitToPage ? (pg.fitToHeight === 0 && pg.fitToWidth === 1 ? 'width' : pg.fitToHeight === 1 && pg.fitToWidth === 1 ? 'page' : 'none') : 'none', titleRows: pg.printTitlesRow || '', gridlines: !!pg.showGridLines || true };
+    if (pg.fitToPage && s.pageSetup.fit === 'none') { s.pageSetup.fitW = pg.fitToWidth || 0; s.pageSetup.fitH = pg.fitToHeight || 0; }
+    const paper = Object.entries(PAPER_CODE).find(([, n]) => n === pg.paperSize)?.[0]; if (paper && paper !== 'letter') s.pageSetup.paper = paper;
+    if (pg.scale && pg.scale !== 100 && !pg.fitToPage) s.pageSetup.scale = pg.scale;
+    if (pg.margins) { const m = pg.margins; const mm = { l: m.left, r: m.right, t: m.top, b: m.bottom, h: m.header, f: m.footer }; if (Object.entries(mm).some(([k, x]) => x != null && Math.abs(x - ({ l: 0.7, r: 0.7, t: 0.75, b: 0.75, h: 0.3, f: 0.3 })[k]) > 0.01)) s.pageSetup.margins = mm; }
+    if (pg.horizontalCentered) s.pageSetup.centerH = true; if (pg.verticalCentered) s.pageSetup.centerV = true;
+    const hfx = ws.headerFooter || {}; if (hfx.oddHeader) s.pageSetup.header = hfParse(hfx.oddHeader); if (hfx.oddFooter) s.pageSetup.footer = hfParse(hfx.oddFooter);
     if (pg.printArea) s.printArea = String(pg.printArea).split(',')[0].replace(/\$/g, '');
     if ((ws.getImages?.() || []).length) warnings.push('las imágenes de la hoja no se muestran todavía');
   }
@@ -108,6 +135,8 @@ export async function readXlsx(wb, bytes) {
     try { wb.hf.addNamedExpression(dn.name, `=${ref}`); wb.names.push({ name: dn.name, expr: `=${ref}` }); } catch { /* */ }
   }
   if (meta?.protectedStructure) wb.protectedStructure = true;
+  if (meta?.manualCalc) wb.manualCalc = true;
+  if (meta?.x22) wb.x22 = meta.x22;
   if (Array.isArray(meta?.queries)) wb.queries = meta.queries.map((q) => ({ ...q, sheetId: undefined }));
   // macros: se guardan tal cual para no perderlas al guardar como .xlsm
   try { const z = await JSZip.loadAsync(bytes); const vba = z.file('xl/vbaProject.bin'); if (vba) { wb.vba = await vba.async('uint8array'); warnings.push('las macros se conservan, pero no se ejecutan'); } } catch { /* */ }
@@ -126,7 +155,8 @@ export async function writeXlsx(wb, props = {}) {
   x.created = new Date();
   const meta = { app: 'Calcula Datos', v: 1, sheets: {} };
   for (const s of wb.sheets) {
-    const ws = x.addWorksheet(s.name, { views: s.freeze.rows || s.freeze.cols ? [{ state: 'frozen', xSplit: s.freeze.cols, ySplit: s.freeze.rows }] : [], ...(s.x3?.tabColor ? { properties: { tabColor: { argb: hexToArgb(s.x3.tabColor) } } } : {}), ...(s.x3?.hidden ? { state: 'hidden' } : {}) });
+    const vw = s.x3?.view || {}; const vflags = { ...(vw.grid === false ? { showGridLines: false } : {}), ...(vw.headings === false ? { showRowColHeaders: false } : {}), ...(vw.mode === 'pagebreak' ? { style: 'pageBreakPreview' } : vw.mode === 'layout' ? { style: 'pageLayout' } : {}) };
+    const ws = x.addWorksheet(s.name, { views: s.freeze.rows || s.freeze.cols ? [{ state: 'frozen', xSplit: s.freeze.cols, ySplit: s.freeze.rows, ...vflags }] : Object.keys(vflags).length ? [{ ...vflags }] : [], ...(s.x3?.tabColor ? { properties: { tabColor: { argb: hexToArgb(s.x3.tabColor) } } } : {}), ...(s.x3?.hidden ? { state: 'hidden' } : {}) });
     const dims = wb.hf.getSheetDimensions(s.id);
     const used = wb.usedRange(s);
     for (let r = 0; r <= Math.max(dims.height - 1, used.r2); r++) {
@@ -139,7 +169,7 @@ export async function writeXlsx(wb, props = {}) {
         if (st?.unlocked || st?.hidef) cell.protection = { locked: !st.unlocked, hidden: !!st.hidef };
         if (typeof raw === 'string' && raw.startsWith('=')) {
           const res = wb.value(r, c, s);
-          cell.value = { formula: raw.slice(1), result: wb.isError(res) ? { error: errorEnglish(res) } : (res ?? undefined) };
+          cell.value = { formula: xlfn(raw.slice(1)), result: wb.isError(res) ? { error: errorEnglish(res) } : (res ?? undefined) };
         } else if (raw != null) cell.value = raw;
         const link = s.x3?.links?.[`${r},${c}`];
         if (link && !(typeof raw === 'string' && raw.startsWith('='))) cell.value = { text: String(wb.display(r, c, s).text ?? raw ?? link), hyperlink: link };
@@ -165,23 +195,30 @@ export async function writeXlsx(wb, props = {}) {
     for (const [c, w] of s.colW) { const col = ws.getColumn(c + 1); if (w === 0) col.hidden = true; else col.width = Math.max(1, (w - 5) / 7); }
     for (const [r, hgt] of s.rowH) ws.getRow(r + 1).height = hgt * 0.75;
     for (const r of s.hiddenRows) ws.getRow(r + 1).hidden = true;
+    for (const c of s.x3?.hiddenCols || []) ws.getColumn(c + 1).hidden = true;
+    for (const r of s.x3?.breaks?.rows || []) if (r > 0) ws.getRow(r).addPageBreak();
     for (const m of s.merges) ws.mergeCells(m.r1 + 1, m.c1 + 1, m.r2 + 1, m.c2 + 1);
     if (s.filter) ws.autoFilter = `${colName(s.filter.range.c1)}${s.filter.range.r1 + 1}:${colName(s.filter.range.c2)}${s.filter.range.r2 + 1}`;
     for (const [k, note] of s.notes) { const [r, c] = k.split(',').map(Number); const cell = ws.getCell(r + 1, c + 1); if (!cell.note) cell.note = note; }
     writeCf(ws, s.cf);
     for (const v of s.validations) writeValidation(ws, v);
     const ps = s.pageSetup || {};
-    ws.pageSetup = { paperSize: 1, orientation: ps.orientation === 'landscape' ? 'landscape' : 'portrait', fitToPage: ps.fit === 'width' || ps.fit === 'page', fitToWidth: 1, fitToHeight: ps.fit === 'page' ? 1 : 0, showGridLines: ps.gridlines !== false, ...(s.printArea ? { printArea: s.printArea } : {}), ...(ps.titleRows ? { printTitlesRow: ps.titleRows } : {}) };
+    const mg = { l: 0.7, r: 0.7, t: 0.75, b: 0.75, h: 0.3, f: 0.3, ...(ps.margins || {}) };
+    const fitAny = ps.fit === 'width' || ps.fit === 'page' || !!ps.fitW || !!ps.fitH;
+    ws.pageSetup = { paperSize: PAPER_CODE[ps.paper || 'letter'] || 1, orientation: ps.orientation === 'landscape' ? 'landscape' : 'portrait', fitToPage: fitAny, fitToWidth: ps.fit === 'width' || ps.fit === 'page' ? 1 : ps.fitW || 0, fitToHeight: ps.fit === 'page' ? 1 : ps.fitH || 0, ...(ps.scale && !fitAny ? { scale: ps.scale } : {}), margins: { left: mg.l, right: mg.r, top: mg.t, bottom: mg.b, header: mg.h, footer: mg.f }, ...(ps.centerH ? { horizontalCentered: true } : {}), ...(ps.centerV ? { verticalCentered: true } : {}), ...(ps.printHeadings ? { showRowColHeaders: true } : {}), ...(ps.firstPage ? { firstPageNumber: ps.firstPage } : {}), ...(ps.order === 'over' ? { pageOrder: 'overThenDown' } : {}), showGridLines: ps.gridlines !== false, ...(s.printArea ? { printArea: s.printArea } : {}), ...(ps.titleRows ? { printTitlesRow: ps.titleRows } : {}) };
+    if (ps.header || ps.footer) ws.headerFooter = { ...(ps.header ? { oddHeader: hfCode(ps.header) } : {}), ...(ps.footer ? { oddFooter: hfCode(ps.footer) } : {}) };
     if (s.protected) await ws.protect(s.protected.password || '', { selectLockedCells: true, selectUnlockedCells: true });
     for (const g of s.x3?.rowGroups || []) for (let r = g.a; r <= g.b; r++) ws.getRow(r + 1).outlineLevel = 1;
     for (const g of s.x3?.colGroups || []) for (let c = g.a; c <= g.b; c++) ws.getColumn(c + 1).outlineLevel = 1;
-    const x3 = s.x3 && (s.x3.sparklines.length || s.x3.slicers.length || s.x3.rowGroups.length || s.x3.colGroups.length || s.x3.solver || s.x3.stdFilter || s.x3.scenarios?.length) ? s.x3 : undefined;
+    const x3 = s.x3 && (s.x3.sparklines.length || s.x3.slicers.length || s.x3.rowGroups.length || s.x3.colGroups.length || s.x3.solver || s.x3.stdFilter || s.x3.scenarios?.length || X22_KEYS.some((k) => s.x3[k] != null)) ? s.x3 : undefined;
     if (s.charts.length || s.pivot || x3 || s.cf.some((r) => r.type === 'dup' || r.type === 'text')) meta.sheets[s.name] = { charts: s.charts, pivot: s.pivot || undefined, cf: s.cf, x3 };
   }
   for (const n of wb.names || []) { try { x.definedNames.add(n.expr.replace(/^=/, ''), n.name); } catch { /* */ } }
   if (wb.protectedStructure) meta.protectedStructure = true;
+  if (wb.manualCalc) meta.manualCalc = true;
+  if (wb.x22) meta.x22 = wb.x22;
   if (wb.queries?.length) meta.queries = wb.queries;
-  if (Object.keys(meta.sheets).length || meta.protectedStructure || meta.queries) {
+  if (Object.keys(meta.sheets).length || meta.protectedStructure || meta.queries || meta.manualCalc || meta.x22) {
     // Los gráficos se guardan en una hoja oculta para que Calcula Datos los recupere al abrir el archivo.
     const ms = x.addWorksheet(META_SHEET, { state: 'veryHidden' });
     ms.getCell('A1').value = JSON.stringify(meta);

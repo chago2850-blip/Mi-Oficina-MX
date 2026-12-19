@@ -5,7 +5,7 @@ import { toSpanish, toEnglish } from './i18n.js';
 import { parseInput } from './format.js';
 import { fontStack } from '../../shared/fuentes.js';
 
-const HDR_W = 46, HDR_H = 24;
+let HDR_W = 46, HDR_H = 24; // 0 si se ocultan los encabezados (Vista → Encabezados)
 const GRID = '#E2E4EA', HDR_BG = '#F4F5F8', HDR_SEL = '#DCEFE8', HDR_TXT = '#5E6378';
 const FONT_DEF = 'Calibri, Carlito, "Liberation Sans", Arial, sans-serif';
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -15,7 +15,7 @@ export class Grid {
   constructor(host, wb, { onSelect, onEdit, onChange, onContext, accent = '#0E9C74' }) {
     this.wb = wb; this.accent = accent;
     this.onSelect = onSelect; this.onEdit = onEdit; this.onChange = onChange; this.onContext = onContext;
-    this.sel = { r: 0, c: 0 }; this.range = { r1: 0, c1: 0, r2: 0, c2: 0 }; this.anchor = { r: 0, c: 0 };
+    this.sel = { r: 0, c: 0 }; this.range = { r1: 0, c1: 0, r2: 0, c2: 0 }; this.anchor = { r: 0, c: 0 }; this.areas = []; // áreas extra de una selección múltiple (Ctrl+clic)
     this.scrollX = 0; this.scrollY = 0; this.zoom = 1;
     this.clip = null; // { sheet, range, cut, text }
     this.editing = null;
@@ -37,6 +37,7 @@ export class Grid {
   invalidate() { this._prefix = null; }
   prefix() {
     const s = this.s;
+    const showHdr = s.x3?.view?.headings !== false; HDR_W = showHdr ? 46 : 0; HDR_H = showHdr ? 24 : 0;
     if (this._prefix && this._prefix.sheet === s && this._prefix.nR === s.nRows && this._prefix.nC === s.nCols && this._prefix.ver === this.metaVer) return this._prefix;
     const cx = new Float64Array(s.nCols + 1), ry = new Float64Array(s.nRows + 1);
     for (let c = 0; c < s.nCols; c++) cx[c + 1] = cx[c] + s.cw(c);
@@ -137,7 +138,8 @@ export class Grid {
       }
     }
     // cuadrícula
-    ctx.strokeStyle = GRID; ctx.lineWidth = 1; ctx.beginPath();
+    ctx.strokeStyle = s.x3?.view?.gridColor || GRID; ctx.lineWidth = 1; ctx.beginPath();
+    if (s.x3?.view?.grid === false) ctx.strokeStyle = 'transparent';
     const yTop = this.rowTop(r1), yBot = this.rowTop(r2) + s.rh(r2), xL = this.colLeft(c1), xR = this.colLeft(c2) + s.cw(c2);
     for (let c = c1; c <= c2 + 1; c++) { const x = Math.round(this.colLeft(c)) + 0.5; ctx.moveTo(x, yTop); ctx.lineTo(x, yBot); }
     for (let r = r1; r <= r2 + 1; r++) { if (r <= r2 && !s.rh(r)) continue; const y = Math.round(this.rowTop(r)) + 0.5; ctx.moveTo(xL, y); ctx.lineTo(xR, y); }
@@ -245,6 +247,12 @@ export class Grid {
     const lh = ((st?.size || 11) * 4) / 3 * 1.2;
     const total = lh * lines.length;
     let y0 = valign === 'top' ? rect.y + 2 + lh / 2 : valign === 'middle' ? rect.y + rect.h / 2 - total / 2 + lh / 2 : rect.y + rect.h - total + lh / 2 - 2;
+    if (d.lead != null && !st?.wrap && !st?.rot && lines[0] === d.text) {
+      // formato de contabilidad: el símbolo a la izquierda y el número a la derecha
+      ctx.save(); ctx.beginPath(); ctx.rect(rect.x + 1, rect.y, rect.w - 1, rect.h); ctx.clip();
+      const yy = valign === 'top' ? rect.y + 2 + (((st?.size || 11) * 4) / 3 * 1.2) / 2 : valign === 'middle' ? rect.y + rect.h / 2 : rect.y + rect.h - (((st?.size || 11) * 4) / 3 * 1.2) / 2 - 2;
+      const rest = d.text.slice(d.lead.length); ctx.fillText(d.lead, rect.x + pad, yy); ctx.fillText(rest, rect.x + rect.w - pad - ctx.measureText(rest).width, yy); ctx.restore(); return;
+    }
     lines.forEach((ln, i) => {
       const w = ctx.measureText(ln).width;
       const x = align === 'center' ? rect.x + rect.w / 2 - w / 2 : align === 'right' ? rect.x + rect.w - pad - w : rect.x + pad;
@@ -292,6 +300,8 @@ export class Grid {
     const a = this.cellRect(g.r1, g.c1), b = this.cellRect(g.r2, g.c2);
     const x = a.x, y = a.y, w = b.x + b.w - a.x, hh = b.y + b.h - a.y;
     ctx.save(); ctx.beginPath(); ctx.rect(HDR_W, HDR_H, W - HDR_W, H - HDR_H); ctx.clip();
+    for (const ar of this.areas) { const p1 = this.cellRect(ar.r1, ar.c1), p2 = this.cellRect(ar.r2, ar.c2); ctx.fillStyle = 'rgba(14,156,116,.16)'; ctx.fillRect(p1.x, p1.y, p2.x + p2.w - p1.x, p2.y + p2.h - p1.y); ctx.strokeStyle = 'rgba(14,156,116,.55)'; ctx.lineWidth = 1; ctx.strokeRect(Math.round(p1.x) + 0.5, Math.round(p1.y) + 0.5, p2.x + p2.w - p1.x - 1, p2.y + p2.h - p1.y - 1); }
+    if (this.painter) { const p1 = this.cellRect(g.r1, g.c1), p2 = this.cellRect(g.r2, g.c2); ctx.setLineDash([4, 3]); ctx.strokeStyle = '#E08A00'; ctx.lineWidth = 1.5; ctx.strokeRect(p1.x + 2, p1.y + 2, p2.x + p2.w - p1.x - 4, p2.y + p2.h - p1.y - 4); ctx.setLineDash([]); }
     if (g.r1 !== g.r2 || g.c1 !== g.c2) { ctx.fillStyle = 'rgba(14,156,116,.10)'; ctx.fillRect(x, y, w, hh); const ac = this.cellRect(this.sel.r, this.sel.c); ctx.fillStyle = '#fff'; ctx.fillRect(ac.x + 1, ac.y + 1, ac.w - 1, ac.h - 1); const d = this.wb.display(this.sel.r, this.sel.c); if (d.text && !this.editing) this.drawText(d, this.s.style(this.sel.r, this.sel.c), ac, this.sel.r, this.sel.c, this.sel.c); }
     ctx.strokeStyle = this.accent; ctx.lineWidth = 2;
     ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, w - 1, hh - 1);
@@ -351,6 +361,7 @@ export class Grid {
   select(r, c, extend = false, { scroll = true } = {}) {
     const s = this.s;
     r = Math.max(0, Math.min(s.nRows - 1, r)); c = Math.max(0, Math.min(s.nCols - 1, c));
+    if (!extend && !this._keepAreas) this.areas = [];
     if (extend) { this.range = { r1: Math.min(this.anchor.r, r), c1: Math.min(this.anchor.c, c), r2: Math.max(this.anchor.r, r), c2: Math.max(this.anchor.c, c) }; this.cursorEnd = { r, c }; }
     else { this.sel = { r, c }; this.anchor = { r, c }; this.cursorEnd = { r, c }; const m = s.mergeAt(r, c); this.range = m ? { ...m } : { r1: r, c1: c, r2: r, c2: c }; }
     // expandir a combinadas
@@ -359,7 +370,9 @@ export class Grid {
     this.draw();
     this.onSelect?.();
   }
-  selectRange(g) { this.sel = { r: g.r1, c: g.c1 }; this.anchor = { r: g.r1, c: g.c1 }; this.range = { ...g }; this.scrollTo(g.r1, g.c1); this.draw(); this.onSelect?.(); }
+  allRanges() { return [...this.areas, this.range]; }
+  selectRanges(list) { if (!list.length) return; this.selectRange(list[list.length - 1]); this.areas = list.slice(0, -1).map((g) => ({ ...g })); this.draw(); this.onSelect?.(); }
+  selectRange(g) { this.areas = []; this.sel = { r: g.r1, c: g.c1 }; this.anchor = { r: g.r1, c: g.c1 }; this.range = { ...g }; this.scrollTo(g.r1, g.c1); this.draw(); this.onSelect?.(); }
   scrollTo(r, c) {
     const p = this.prefix(), { fr, fc, FW, FH } = this.frozen();
     const viewW = this.W / this.zoom - HDR_W - FW, viewH = this.H / this.zoom - HDR_H - FH;
@@ -739,7 +752,9 @@ export class Grid {
       this.dragHeader('row', e);
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey) { this.areas.push({ ...this.range }); this._keepAreas = true; }
     this.select(r, c, e.shiftKey, { scroll: false });
+    this._keepAreas = false;
     this.drag = true;
     const move = (ev) => {
       const rect = this.canvas.getBoundingClientRect();
@@ -748,7 +763,7 @@ export class Grid {
       this.select(p.r, p.c, true, { scroll: false });
       this.autoScroll(ev);
     };
-    const up = () => { this.drag = false; this.stopAutoScroll(); removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+    const up = () => { this.drag = false; this.stopAutoScroll(); removeEventListener('mousemove', move); removeEventListener('mouseup', up); this.onSelectEnd?.(); };
     addEventListener('mousemove', move); addEventListener('mouseup', up);
   }
   rowTopVisible() { return 0; }
@@ -761,7 +776,7 @@ export class Grid {
       if (axis === 'row' && p.r >= 0) this.range = { c1: 0, c2: s.nCols - 1, r1: Math.min(this.anchor.r, p.r), r2: Math.max(this.anchor.r, p.r) };
       this.draw(); this.onSelect?.();
     };
-    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); this.onSelectEnd?.(); };
     addEventListener('mousemove', move); addEventListener('mouseup', up);
     void e0;
   }
@@ -835,7 +850,7 @@ export class Grid {
       this.select(this.sel.r + (e.shiftKey ? -1 : 1), this.sel.c); return;
     }
     if (k === 'F2') { e.preventDefault(); this.startEdit(); return; }
-    if (k === 'Escape') { if (this.clip) { this.clip = null; this.draw(); } return; }
+    if (k === 'Escape') { if (this.painter) { this.onPainterCancel?.(); } if (this.clip) { this.clip = null; this.draw(); } return; }
     if ((k === 'Delete' || k === 'Backspace') && !mod) { e.preventDefault(); this.onClear?.(); return; }
     if (mod && k.toLowerCase() === 'a') { e.preventDefault(); const reg = this.wb.region(this.sel.r, this.sel.c); const same = reg.r1 === this.range.r1 && reg.r2 === this.range.r2 && reg.c1 === this.range.c1 && reg.c2 === this.range.c2; if (same || (reg.r1 === reg.r2 && reg.c1 === reg.c2)) this.selectRange({ r1: 0, c1: 0, r2: this.s.nRows - 1, c2: this.s.nCols - 1 }); else { this.range = reg; this.draw(); this.onSelect?.(); } return; }
     if (mod && k === ';') { e.preventDefault(); const d = new Date(); this.wb.action('Fecha', () => this.wb.setInput(this.sel.r, this.sel.c, `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`)); this.draw(); this.onChange?.(); return; }

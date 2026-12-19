@@ -111,3 +111,38 @@ body.printing #printRoot { display: block; padding: 0; background: #fff; }
 /* propiedades del gráfico: series */
 .ser-row { display: grid; grid-template-columns: 1fr 44px auto auto; gap: 10px; align-items: center; }
 .ser-row input[type=color] { width: 40px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 4px; }
+
+/* 0.22 — Calcula como Excel: cuadros y paneles */
+.x1-tabs { display: flex; gap: 4px; margin-bottom: 8px; }
+.x1-tabs .btn.on { background: var(--accent-soft, #DFF5EE); border-color: var(--accent, #0E9C74); }
+.x1-row { display: flex; gap: 6px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+.x1-col { display: flex; flex-direction: column; gap: 6px; }
+.x1-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; align-items: end; }
+.x1-muted { color: var(--ink-3, #6B7085); font-size: 12px; margin: 4px 0; }
+.x1-findlist { max-height: 200px; overflow: auto; border: 1px solid var(--line, #E2E4EA); border-radius: 6px; }
+.x1-findlist:empty { display: none; }
+.x1-finditem { display: grid; grid-template-columns: 90px 60px 1fr 1fr; gap: 8px; width: 100%; text-align: left; padding: 3px 8px; border: 0; background: none; font: inherit; font-size: 12px; cursor: pointer; }
+.x1-finditem:hover, .x1-finditem.on { background: var(--accent-soft, #DFF5EE); }
+.x1-finditem span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.x1-radios { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; }
+.x1-sub { display: flex; gap: 12px; flex-wrap: wrap; margin: 8px 0 0 22px; }
+.x1-args { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.x1-argrow { display: grid; grid-template-columns: 120px 1fr 150px; gap: 8px; align-items: center; }
+.x1-argrow label { font-weight: 600; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.x1-argval { font-size: 12px; color: var(--ink-3, #6B7085); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.x1-result { font-weight: 600; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line, #E2E4EA); }
+.x1-eval { font-family: "Liberation Mono", monospace; padding: 10px; border: 1px solid var(--line, #E2E4EA); border-radius: 6px; min-height: 48px; word-break: break-all; background: var(--panel, #fff); }
+.x1-evalnext { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; background: #FFF4C2; }
+.x1-code { display: block; margin: 6px 0; font-family: "Liberation Mono", monospace; font-size: 12px; }
+.x1-errcheck { display: grid; grid-template-columns: 1fr 210px; gap: 12px; }
+.x1-errcheck > .x1-row { grid-column: 1 / -1; justify-content: flex-end; }
+.x1-panel { position: fixed; right: 24px; bottom: 48px; width: 560px; max-height: 50vh; background: var(--panel, #fff); border: 1px solid var(--line, #CDD0DA); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.18); z-index: 900; display: flex; flex-direction: column; }
+.x1-phead { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid var(--line, #E2E4EA); cursor: move; user-select: none; }
+.x1-pbody { padding: 6px 10px; overflow: auto; }
+.x1-close { border: 0; background: none; cursor: pointer; padding: 2px; border-radius: 4px; color: inherit; }
+.x1-close:hover { background: rgba(0,0,0,.08); }
+.x1-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.x1-table th, .x1-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line, #E2E4EA); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
+.x1-table tbody tr { cursor: pointer; }
+.x1-table tbody tr:hover { background: var(--accent-soft, #DFF5EE); }
+.calc .formulabar[hidden] { display: none; }

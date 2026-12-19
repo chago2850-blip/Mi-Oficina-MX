@@ -31,6 +31,7 @@ const P = {
   bullets: 'M9 6h11 M9 12h11 M9 18h11 M4.5 6h.1 M4.5 12h.1 M4.5 18h.1',
   numbers: 'M10 6h10 M10 12h10 M10 18h10 M4 4h2v4 M4 8h3 M4 14a1.5 1.5 0 013 0c0 1-3 2-3 3h3',
   indent: 'M4 5h16 M11 10h9 M11 14h9 M4 19h16 M4 9l3 3-3 3',
+  flashFill: 'M13 2L4 14h7l-1 8 9-12h-7z',
   outdent: 'M4 5h16 M11 10h9 M11 14h9 M4 19h16 M7 9l-3 3 3 3',
   lineSpacing: 'M10 6h10 M10 12h10 M10 18h10 M5 4v16 M3 6l2-2 2 2 M3 18l2 2 2-2',
   table: 'M3 4h18v16H3z M3 9h18 M3 14.5h18 M9 4v16 M15 4v16',
