@@ -8,7 +8,7 @@ let C = null; // { getPres, cur, setCur, goto, slide, commit, select, selObjs, n
 export function init(ctx) { C = ctx; }
 const P = () => C.getPres();
 const plain = (html) => { const d = document.createElement('div'); d.innerHTML = html || ''; return (d.textContent || '').trim(); };
-const KIND = { text: 'Texto', shape: 'Forma', image: 'Imagen', table: 'Tabla', chart: 'Gráfico', media: 'Multimedia', camera: 'Cámara' };
+const KIND = { text: 'Texto', shape: 'Forma', image: 'Imagen', table: 'Tabla', chart: 'Gráfico', media: 'Multimedia', camera: 'Cámara', equation: 'Ecuación', smartart: 'SmartArt', icon: 'Icono', zoom: 'Zoom' };
 export const objName = (o, k) => o.name || `${t(KIND[o.type] || 'Objeto')} ${k + 1}${o.type === 'text' && plain(o.html) ? ` — ${plain(o.html).slice(0, 30)}` : ''}`;
 
 // ================================================================ álbum fotográfico

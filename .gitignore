@@ -6,3 +6,5 @@ test/out/
 .DS_Store
 build/dict/*.bdic
 test/tmp/
+android/*.jks
+android/keystore.properties

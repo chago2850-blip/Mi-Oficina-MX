@@ -1,6 +1,7 @@
 // Modelo del libro de Calcula Datos: valores y fórmulas en HyperFormula (GPLv3), formato aparte. GPL-3.0
 import { HyperFormula } from 'hyperformula';
 import './fx3.js'; // funciones nuevas (LAMBDA, MAP, TOMAR, IMAGEN…)
+import './fx4.js'; // DIVIDIRTEXTO, REGEX, AGRUPARPOR, INDIRECTO… (0.22)
 import { toEnglish, toSpanish, errorText } from './i18n.js';
 import { getLang } from '../../shared/i18n.js';
 import { parseInput, formatValue } from './format.js';
@@ -38,7 +39,7 @@ export class Sheet {
     this.x3 = { sparklines: [], rowGroups: [], colGroups: [], slicers: [] }; // fase 3: minigráficos, esquema y segmentaciones
     this.nRows = 1000; this.nCols = 52;
   }
-  cw(c) { return this.colW.get(c) ?? DEF_W; }
+  cw(c) { const hc = this.x3?.hiddenCols; if (hc?.length && hc.includes(c)) return 0; return this.colW.get(c) ?? DEF_W; }
   rh(r) { return this.hiddenRows.has(r) ? 0 : (this.rowH.get(r) ?? DEF_H); }
   style(r, c) { return this.styles.get(key(r, c)) || null; }
   meta() {
@@ -76,7 +77,7 @@ export class Workbook {
     for (const s of this.sheets) this.hf.removeSheet(s.id);
     this.sheets = []; this.active = 0; this.undoStack = []; this.redoStack = [];
     for (const n of this.names || []) { try { this.hf.removeNamedExpression(n.name); } catch { /* */ } }
-    this.names = []; this.protectedStructure = false; this.vba = null; this.queries = [];
+    this.names = []; this.protectedStructure = false; this.vba = null; this.queries = []; this.manualCalc = false; this.calcCache?.clear(); this.x22 = null;
     this.hf.clearUndoStack?.(); this.hf.clearRedoStack?.();
   }
   addSheet(name) {
@@ -217,6 +218,7 @@ export class Workbook {
     for (const [i, v] of sizes) { if (count < 0 && i >= at && i < at - count) continue; nsz.set(i >= at ? i + count : i, v); }
     if (axis === 'row') s.rowH = nsz; else s.colW = nsz;
     if (axis === 'row') { const nh = new Set(); for (const i of s.hiddenRows) { if (count < 0 && i >= at && i < at - count) continue; nh.add(i >= at ? i + count : i); } s.hiddenRows = nh; }
+    if (s.x3?.comments?.length) s.x3.comments = s.x3.comments.map((cm) => { const nk = moveKey(key(cm.r, cm.c)); if (!nk) return null; const [r, c] = nk.split(',').map(Number); return { ...cm, r, c }; }).filter(Boolean);
     s.merges = s.merges.map((m) => {
       const [a, b] = axis === 'row' ? ['r1', 'r2'] : ['c1', 'c2'];
       const n = { ...m };

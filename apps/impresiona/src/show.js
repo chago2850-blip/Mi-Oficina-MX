@@ -1,8 +1,10 @@
 // Motor de presentación de Impresiona: transiciones, animaciones por pasos, pluma y vista del moderador. GPL-3.0
 import { h, icon, t } from '../../shared/office.js';
 import { stopAllCams } from './fase4.js';
+import * as AN from './animacion.js';
 
-export const EXIT_TYPES = ['fadeOut', 'flyOut', 'zoomOut'];
+export const EXIT_TYPES = AN.EXIT_TYPES;
+export const EMPH_TYPES = AN.EMPH_TYPES;
 // Trayectorias de animación: el objeto se ve desde el inicio y se mueve por el camino
 export const PATH_TYPES = ['pathRight', 'pathLeft', 'pathUp', 'pathDown', 'pathArc', 'pathCircle', 'pathWave'];
 export function pathPoints(type, d = 200) {
@@ -18,11 +20,10 @@ export function pathPoints(type, d = 200) {
   return pts;
 }
 const isPath = (o) => PATH_TYPES.includes(o.anim?.type);
-const isExit = (o) => EXIT_TYPES.includes(o.anim?.type);
 
 // Agrupa las animaciones de una diapositiva en pasos de clic
 export function buildSteps(slide) {
-  const items = slide.objects.filter((o) => o.anim && o.anim.type && o.anim.type !== 'none').sort((a, b) => (a.anim.order || 0) - (b.anim.order || 0));
+  const items = slide.objects.filter((o) => o.anim && o.anim.type && o.anim.type !== 'none' && !o.anim.trigger).sort((a, b) => (a.anim.order || 0) - (b.anim.order || 0));
   const auto = []; const groups = [];
   for (const o of items) {
     const start = o.anim.start || 'click';
@@ -53,8 +54,8 @@ export class ShowEngine {
     const layer = h('div', { class: 'show-layer', style: { width: `${W * sc}px`, height: `${H * sc}px` } }, el);
     const t = s.transition?.type || 'none';
     const old = [...this.container.querySelectorAll('.show-layer')];
-    if (animate && t !== 'none' && t !== 'morph' && old.length) { layer.classList.add(`tr-${t}`, dir < 0 ? 'rev' : 'fwd'); layer.style.animationDuration = `${s.transition.dur || 0.6}s`; }
     this.container.append(layer);
+    if (animate && t !== 'none' && t !== 'morph' && old.length) { layer.dataset.tr = t; AN.transition(layer, old, t, s.transition.dir, (s.transition.dur || 0.6) * 1000, dir >= 0); }
     if (animate && t === 'morph' && old.length && pres.slides[prevI] && prevI !== this.i) this.morph(pres.slides[prevI], s, old, layer, (s.transition.dur || 1) * 1000);
     setTimeout(() => old.forEach((o) => o.remove()), animate && t !== 'none' ? (s.transition.dur || 0.6) * 1000 : 0);
     this.steps = buildSteps(s);
@@ -108,11 +109,9 @@ export class ShowEngine {
         if ((o.anim.start || 'click') === 'after') t += dur;
         continue;
       }
-      if (!animate) { if (isExit(o)) el.classList.add('gone'); else el.classList.remove('anim-wait'); continue; }
-      el.style.animationDuration = `${dur}s`; el.style.animationDelay = `${startAt}s`;
-      if (isExit(o)) { el.classList.add(`an-${o.anim.type}`); setTimeout(() => el.classList.add('gone'), (startAt + dur) * 1000); }
-      else { el.classList.remove('anim-wait'); if (startAt) { el.style.visibility = 'hidden'; setTimeout(() => { el.style.visibility = ''; }, startAt * 1000); } el.classList.add(`an-${o.anim.type}`); }
-      if ((o.anim.start || 'click') === 'after') t += dur;
+      el.dataset.played = o.anim.type;
+      const took = AN.playEl(o, el, startAt, animate);
+      if ((o.anim.start || 'click') === 'after') t += took || dur;
     }
   }
   next() {
@@ -188,6 +187,9 @@ export function runShow({ renderSlide, getPres, from = 0, onEnd, rehearse = fals
   eng.onAuto = () => { if (ended()) return; if (eng.i < getPres().slides.length - 1) eng.mount(eng.i + 1, { dir: 1 }); else next(); };
   // acciones al hacer clic en un objeto (hipervínculos y saltos)
   stageS.addEventListener('click', (e) => {
+    // desencadenador: el clic en este objeto reproduce sus animaciones
+    const ob = e.target.closest?.('.obj[data-id]'); const sl = getPres().slides[eng.i];
+    if (ob && sl && !eng.pen && AN.triggerIds(sl).has(ob.dataset.id)) { e.stopPropagation(); e.preventDefault(); eng.play(AN.triggered(sl, ob.dataset.id)); return; }
     const a = e.target.closest?.('[data-link]'); if (!a) return;
     e.stopPropagation(); e.preventDefault();
     const l = a.dataset.link; const P = getPres(); const n = P.slides.length;
@@ -225,13 +227,31 @@ export function runShow({ renderSlide, getPres, from = 0, onEnd, rehearse = fals
   show.append(ctrls);
   const onResize = () => { if (!ended()) eng.mount(eng.i, { animate: false, step: eng.step }); };
   addEventListener('resize', onResize);
-  show.addEventListener('click', (e) => { if (eng.pen) return; if (!clickBg && !e.target.closest?.('.show-ctrls')) return; next(); });
+  show.addEventListener('click', (e) => { if (eng.pen) return; if (zoomK > 1) { setZoom(1); return; } if (!clickBg && !e.target.closest?.('.show-ctrls')) return; if (getPres().slides[eng.i]?.noClick && !e.target.closest?.('.show-ctrls')) return; next(); });
+  // zoom en vivo (+ y -) y vista de todas las diapositivas (G o -), como en PowerPoint
+  let zoomK = 1; let mouse = [0.5, 0.5]; let grid = null;
+  const setZoom = (k) => { zoomK = k; stageS.style.transition = 'transform .25s'; stageS.style.transformOrigin = `${mouse[0] * 100}% ${mouse[1] * 100}%`; stageS.style.transform = k > 1 ? `scale(${k})` : ''; show.classList.toggle('zoomed', k > 1); };
+  const closeGrid = () => { grid?.remove(); grid = null; };
+  const openGrid = () => {
+    if (grid) { closeGrid(); return; }
+    const P = getPres(); const tw = 220; const k = tw / P.size.w;
+    grid = h('div', { class: 'show-grid' }, ...P.slides.map((sl, i) => { const mini = renderSlide(sl, 'thumb'); mini.style.transform = `scale(${k})`; mini.style.transformOrigin = '0 0'; return h('button', { class: `sg-item${i === eng.i ? ' on' : ''}`, onclick: (ev) => { ev.stopPropagation(); closeGrid(); show.classList.remove('ended'); stageS.querySelector('.show-end')?.remove(); eng.mount(i, { animate: false }); show.focus(); } }, h('div', { class: 'tframe', style: { width: `${tw}px`, height: `${P.size.h * k}px` } }, mini), h('span', {}, String(i + 1))); }));
+    grid.addEventListener('click', (ev) => ev.stopPropagation());
+    show.append(grid);
+  };
+  show.addEventListener('mousemove', (e) => { const r = show.getBoundingClientRect(); mouse = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; });
   show.addEventListener('contextmenu', (e) => { e.preventDefault(); prev(); });
   show.addEventListener('mousemove', (e) => { show.classList.add('moving'); clearTimeout(show.t); show.t = setTimeout(() => show.classList.remove('moving'), 1800); laser.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`; });
   let typed = '';
   show.addEventListener('keydown', (e) => {
     e.stopPropagation();
     const k = e.key;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && ['l', 'p', 'e', 'a'].includes(k.toLowerCase())) { e.preventDefault(); const c = k.toLowerCase(); if (c === 'l') show.classList.toggle('laser'); else if (c === 'p') eng.setPen(!eng.pen); else if (c === 'e') eng.clearInk(); else { eng.setPen(false); show.classList.remove('laser'); } return; }
+    if (grid) { if (k === 'Escape' || k.toLowerCase() === 'g' || k === '-') { e.preventDefault(); closeGrid(); } return; }
+    if (k === '+' || k === '=') { e.preventDefault(); setZoom(Math.min(4, zoomK + 1)); return; }
+    if (k === '-' || k.toLowerCase() === 'g') { e.preventDefault(); if (zoomK > 1) setZoom(1); else openGrid(); return; }
+    if (k === 'Escape' && zoomK > 1) { e.preventDefault(); setZoom(1); return; }
     if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter', 'n'].includes(k)) { e.preventDefault(); if (k === 'Enter' && typed) { const n = Number(typed) - 1; typed = ''; if (n >= 0 && n < getPres().slides.length) { show.classList.remove('ended'); eng.mount(n, { animate: false }); } return; } next(); }
     else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(k)) { e.preventDefault(); prev(); }
     else if (k === 'Escape') { e.preventDefault(); if (eng.pen) eng.setPen(false); else end(); }
@@ -247,7 +267,7 @@ export function runShow({ renderSlide, getPres, from = 0, onEnd, rehearse = fals
   show.focus();
   eng.mount(from, { animate: false });
   if (pen) eng.setPen(true); if (laserOn) show.classList.add('laser');
-  window.__show = { next, prev, end, inkCount: () => eng.inkCount(), engine: eng, times: () => times };
+  window.__show = { next, prev, end, inkCount: () => eng.inkCount(), engine: eng, times: () => times, zoom: () => zoomK, grid: () => !!grid };
   return eng;
 }
 

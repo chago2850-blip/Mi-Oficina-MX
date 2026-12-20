@@ -35,7 +35,7 @@ export function rerender(img, m = modelOf(img)) {
 }
 
 // ------------------------------------------------------------------ cuadro de datos (como la hoja de Word)
-function grid(m) {
+export function dataGrid(m) {
   const tbl = h('table', { class: 'gx-grid' });
   const cell = (v, cls) => h('td', {}, h('input', { value: v ?? '', class: cls || '', spellcheck: 'false' }));
   const build = () => {
@@ -72,7 +72,7 @@ export async function chartDialog(m0) {
   const m = JSON.parse(JSON.stringify(m0 || sample()));
   const type = h('select', { name: 'type' }, ...TYPES.map(([v, l]) => h('option', { value: v, selected: v === m.type ? true : null }, t(l))));
   const title = h('input', { name: 'title', value: m.title || '' });
-  const g = grid(m);
+  const g = dataGrid(m);
   const prev = h('div', { class: 'gx-prev' });
   const refresh = () => { g.read(); m.type = type.value; m.title = title.value; prev.innerHTML = svgOf(m, 330, 210); };
   const btn = (label, fn) => h('button', { class: 'btn', type: 'button', onclick: () => { g.read(); fn(); g.build(); refresh(); } }, t(label));

@@ -2,6 +2,9 @@
 import { esES } from 'hyperformula/i18n/languages';
 import { getLang, t } from '../../shared/i18n.js';
 import { ES_NAMES } from './fx3.js';
+import { ES_NAMES4, ES_AGG } from './fx4.js';
+const AGG_EN_ES = Object.fromEntries(Object.entries(ES_AGG).map(([es, en]) => [en, es]));
+const ETA = (map) => (p) => (!/GROUPBY|AGRUPARPOR|PIVOTBY|PIVOTARPOR/i.test(p) ? p : p.replace(/([,(]\s*)([A-Za-zÁÉÍÓÚÑáéíóúñ][\w.]*)(?=\s*[,)])/g, (m, a, n) => (map[n.toUpperCase()] ? a + map[n.toUpperCase()] : m)));
 // Con la interfaz en inglés, las fórmulas se muestran con los nombres en inglés (como Excel en inglés);
 // en español se pueden escribir en cualquiera de los dos idiomas.
 
@@ -11,7 +14,7 @@ const EXTRA = {
   DATEDIF: 'SIFECHA', SEQUENCE: 'SECUENCIA', LET: 'LET', IFS: 'SI.CONJUNTO', SWITCH: 'CAMBIAR', TEXTJOIN: 'UNIRCADENAS', CONCAT: 'CONCAT', IFERROR: 'SI.ERROR', IFNA: 'SI.ND',
   XMATCH: 'COINCIDIRX', SUMIFS: 'SUMAR.SI.CONJUNTO', AVERAGEIFS: 'PROMEDIO.SI.CONJUNTO', MAXIFS: 'MAX.SI.CONJUNTO', MINIFS: 'MIN.SI.CONJUNTO', TODAY: 'HOY', NOW: 'AHORA',
 };
-export const EN_TO_ES = { ...esES.functions, ...EXTRA, ...ES_NAMES };
+export const EN_TO_ES = { ...esES.functions, ...EXTRA, ...ES_NAMES, ...ES_NAMES4 };
 export const ES_TO_EN = Object.fromEntries(Object.entries(EN_TO_ES).map(([en, es]) => [es.toUpperCase(), en]));
 export const ERR_ES = { ...esES.errors, CYCLE: '#¡CIRCULAR!' };
 const ERR_EN = { CYCLE: '#CYCLE!', DIV_BY_ZERO: '#DIV/0!', ERROR: '#ERROR!', NA: '#N/A', NAME: '#NAME?', NUM: '#NUM!', REF: '#REF!', SPILL: '#SPILL!', VALUE: '#VALUE!' };
@@ -25,15 +28,17 @@ function mapOutsideStrings(f, fn) {
 
 export function toEnglish(formula) {
   if (typeof formula !== 'string' || !formula.startsWith('=')) return formula;
-  return mapOutsideStrings(formula, (p) => p.replace(ID, (all, name, paren) => {
+  return mapOutsideStrings(formula, (p) => ETA(ES_AGG)(p.replace(ID, (all, name, paren) => {
     const en = ES_TO_EN[name.toUpperCase()];
     return (en || name.toUpperCase()) + paren;
-  }).replace(/\bVERDADERO\b/gi, 'TRUE').replace(/\bFALSO\b/gi, 'FALSE'));
+  })).replace(/\bVERDADERO\b/gi, 'TRUE').replace(/\bFALSO\b/gi, 'FALSE')
+    // HyperFormula solo entiende VERDADERO/FALSO como funciones: TRUE() y FALSE()
+    .replace(/(?<![\w.!])(TRUE|FALSE)\b(?!\s*\()(?![!:])/g, '$1()'));
 }
 export function toSpanish(formula) {
   if (typeof formula !== 'string' || !formula.startsWith('=')) return formula;
   if (getLang() === 'en') return formula;
-  return mapOutsideStrings(formula, (p) => p.replace(ID, (all, name, paren) => (EN_TO_ES[name.toUpperCase()] || name) + paren).replace(/\bTRUE\b/g, 'VERDADERO').replace(/\bFALSE\b/g, 'FALSO'));
+  return mapOutsideStrings(formula, (p) => ETA(AGG_EN_ES)(p.replace(/(?<![\w.])TRUE\(\)/g, 'TRUE').replace(/(?<![\w.])FALSE\(\)/g, 'FALSE').replace(ID, (all, name, paren) => (EN_TO_ES[name.toUpperCase()] || name) + paren)).replace(/\bTRUE\b/g, 'VERDADERO').replace(/\bFALSE\b/g, 'FALSO'));
 }
 export function errorText(err) {
   if (getLang() === 'en') return ERR_EN[err?.type] || err?.value || '#ERROR!';

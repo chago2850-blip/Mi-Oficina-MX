@@ -23,7 +23,9 @@ assert.equal(changeDecimals('0.0%', 1), '0.00%');
 
 assert.equal(toEnglish('=SUMA(A1:A3)'), '=SUM(A1:A3)');
 assert.equal(toEnglish('=SI(B2>10,"Mucho","Poco")'), '=IF(B2>10,"Mucho","Poco")');
-assert.equal(toEnglish('=BUSCARV(A2,D:E,2,FALSO)'), '=VLOOKUP(A2,D:E,2,FALSE)');
+// HyperFormula solo reconoce TRUE()/FALSE() como funciones (Excel acepta ambas formas)
+assert.equal(toEnglish('=BUSCARV(A2,D:E,2,FALSO)'), '=VLOOKUP(A2,D:E,2,FALSE())');
+assert.equal(toSpanish('=VLOOKUP(A2,D:E,2,FALSE())'), '=BUSCARV(A2,D:E,2,FALSO)');
 assert.equal(toEnglish('=CONTAR.SI(A:A,"SUMA(")'), '=COUNTIF(A:A,"SUMA(")');
 assert.equal(toSpanish('=AVERAGE(B2:B9)+MAX(C1,C2)'), '=PROMEDIO(B2:B9)+MAX(C1,C2)');
 assert.equal(toSpanish('=IFERROR(XLOOKUP(A1,B:B,C:C),0)'), '=SI.ERROR(BUSCARX(A1,B:B,C:C),0)');

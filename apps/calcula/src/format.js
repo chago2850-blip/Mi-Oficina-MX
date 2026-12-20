@@ -14,6 +14,7 @@ export const FORMATS = [
   ['#,##0.00', 'Número con miles y 2 decimales'],
   ['"$"#,##0.00', 'Moneda ($)'],
   ['"$"#,##0.00;[Red]-"$"#,##0.00', 'Moneda, negativos en rojo'],
+  ['_-"$"* #,##0.00_-;-"$"* #,##0.00_-;_-"$"* "-"??_-;_-@_-', 'Contabilidad'],
   ['0%', 'Porcentaje'],
   ['0.00%', 'Porcentaje con 2 decimales'],
   ['dd/mm/yyyy', 'Fecha corta (31/12/2026)'],
@@ -34,6 +35,13 @@ function formatNumberSection(v, sec) {
   // texto literal
   const lit = [];
   sec = sec.replace(/"([^"]*)"|\\(.)/g, (_, a, b) => { lit.push(a ?? b); return `\u0001${String.fromCharCode(0xE000 + lit.length - 1)}\u0001`; });
+  // contabilidad: _x deja un espacio, *x rellena (el texto anterior va a la izquierda), ? es un dígito o espacio
+  sec = sec.replace(/_./g, ' ').replace(/\*./, '\u0003');
+  const unlit = (x) => x.replace(/\u0001([\uE000-\uE0FF])\u0001/g, (_, i) => lit[i.charCodeAt(0) - 0xE000]);
+  let lead = null;
+  if (sec.includes('\u0003')) { lead = unlit(sec.slice(0, sec.indexOf('\u0003'))); sec = sec.replace('\u0003', ''); }
+  const withLead = (r) => (lead != null ? { ...r, lead } : r);
+  if (!/[#0]/.test(sec) && /\?/.test(sec)) return withLead({ text: unlit(sec.replace(/\?/g, ' ')), color });
   const pct = (sec.match(/%/g) || []).length;
   if (pct) v *= 100 ** pct;
   if (/E\+0+/i.test(sec)) {
@@ -63,7 +71,7 @@ function formatNumberSection(v, sec) {
   if (thousands) ip = groupThousands(ip);
   const num = dp ? `${ip}.${dp}` : ip;
   void m;
-  return { text: sec.replace(numPat[0], num).replace(/\u0001([\uE000-\uE0FF])\u0001/g, (_, i) => lit[i.charCodeAt(0) - 0xE000]), color };
+  return withLead({ text: sec.replace(numPat[0], num).replace(/\u0001([\uE000-\uE0FF])\u0001/g, (_, i) => lit[i.charCodeAt(0) - 0xE000]), color });
 }
 
 function formatDate(v, fmt) {
@@ -114,7 +122,7 @@ export function formatValue(v, fmt) {
   else if (v === 0 && secs[2] !== undefined) sec = secs[2];
   const r = formatNumberSection(val, sec);
   if (v < 0 && secs[1] === undefined) r.text = `-${r.text}`;
-  return { text: r.text, color: r.color, align: 'right' };
+  return { text: r.text, color: r.color, align: 'right', ...(r.lead != null ? { lead: r.lead } : {}) };
 }
 
 // Interpreta lo que el usuario escribe: devuelve { value, fmt? }
