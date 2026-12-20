@@ -9,6 +9,7 @@ import * as F3 from './fase3.js';
 import * as FX from './formato.js';
 import * as ES from './estilos.js';
 import * as TB from './tablas.js';
+import * as TC from './tabla-cinta.js';
 import * as IN from './insertar.js';
 import * as PG from './pagina.js';
 import * as HT from './herramientas.js';
@@ -536,16 +537,17 @@ function paginate() {
     }
     if (tblRows[i] && tblRows[i].length > 1) {
       const R = tblRows[i]; let local = 0;
-      const head = [...R[0].r.children].every((c) => c.tagName === 'TH') ? R[0] : null;
+      const heads = []; for (const x of R) { if ([...x.r.children].every((c) => c.tagName === 'TH')) heads.push(x); else break; }
+      if (b.dataset.norepeat === '1') heads.length = 0;
       const ncols = TB.grid(b).cols || 1;
-      for (let k = 1; k < R.length; k++) {
+      for (let k = Math.max(1, heads.length); k < R.length; k++) {
         const rt = top + R[k].top + local; const pg = pageAtY(rt); const ze = CS(pg) + HH(pg) - (pageFnH[pg] || 0);
         if (rt + R[k].h <= ze || rt <= CS(pg) + 1 || R[k].h > HH(pg)) continue;
         const gap = NS(pg) - rt;
         const sp = document.createElement('tr'); sp.className = 'tpush'; sp.setAttribute('contenteditable', 'false'); sp.setAttribute('aria-hidden', 'true');
         sp.innerHTML = `<td colspan="${ncols}" style="height:${gap}px"></td>`;
         R[k].r.before(sp); local += gap;
-        if (head) { const rep = head.r.cloneNode(true); rep.className = 'trep'; rep.setAttribute('contenteditable', 'false'); rep.setAttribute('aria-hidden', 'true'); R[k].r.before(rep); local += head.h; }
+        for (const head of heads) { const rep = head.r.cloneNode(true); rep.className = 'trep'; rep.setAttribute('contenteditable', 'false'); rep.setAttribute('aria-hidden', 'true'); R[k].r.before(rep); local += head.h; }
       }
       shift += local;
     }
@@ -697,7 +699,9 @@ function reflectState() {
   const sid = b?.dataset?.style && state.styles?.[b.dataset.style] ? b.dataset.style : null;
   $$('.stylegal .gi').forEach((g) => g.classList.toggle('on', sid ? g.dataset.sid === sid : (g.dataset.style === kind && !g.dataset.sid)));
   const inTable = !!(b && b.closest('table'));
-  r.setContextual('table', inTable);
+  r.setContextual('tableDesign', inTable);
+  r.setContextual('tableLayout', inTable);
+  if (inTable) TC.sync(); else if (TC.mode) TC.setMode(null);
   r.setContextual('picture', !!selImg);
   r.setContextual('chart', !!selImg?.classList.contains('chart'));
 }
@@ -1289,8 +1293,18 @@ async function onCommand(cmd, arg) {
     case 'vaMiddle': return TB.cellVAlign('middle');
     case 'vaBottom': return TB.cellVAlign('bottom');
     case 'tableProps': return TB.propertiesDialog();
-    case 'tableBorders': return TB.propertiesDialog(4);
+    case 'tableBorders': return TC.applyBorder();
     case 'tableStyle': return;
+    case 'penColor': return TC.setPen({ color: arg });
+    case 'borderStyles': return;
+    case 'borderPainter': return TB.tableOfSel() ? TC.setMode('paint') : toast('Coloca el cursor dentro de una tabla.');
+    case 'drawTable': return TC.setMode('draw');
+    case 'eraser': return TB.tableOfSel() ? TC.setMode('erase') : toast('Coloca el cursor dentro de una tabla.');
+    case 'tblGridlines': return TC.toggleGridlines();
+    case 'textDir': TC.cycleTextDir(); return TC.sync();
+    case 'cellMargins': return TC.cellMarginsDialog();
+    case 'repeatHeader': return TC.toggleRepeatHeader();
+    case 'tblDelete': case 'tblSelect': case 'autofit': return;
     case 'sortTable': return TB.sortDialog();
     case 'tableFormula': return TB.formulaDialog();
     case 'recalc': TB.recalcAll(); return;
@@ -1541,22 +1555,31 @@ const TABS = [
     ],
   },
   {
-    id: 'table', label: 'Tabla', contextual: true, groups: [
-      { label: 'Seleccionar', items: [{ stack: [{ cmd: 'selCell', label: 'Seleccionar celda', icon: 'rect', showLabel: true }, { cmd: 'selRow', label: 'Seleccionar fila', icon: 'rowAdd', showLabel: true }, { cmd: 'selCol', label: 'Seleccionar columna', icon: 'colAdd', showLabel: true }] }, { cmd: 'selTable', label: 'Seleccionar tabla', icon: 'table', size: 'lg' }] },
+    id: 'tableDesign', label: 'Diseño de tabla', contextual: true, groups: [
+      { label: 'Opciones de estilo de tabla', items: [{ stack: [TC.optCheck('header', 'Fila de encabezado'), TC.optCheck('total', 'Fila de totales'), TC.optCheck('banded', 'Filas con bandas')] }, { stack: [TC.optCheck('firstCol', 'Primera columna'), TC.optCheck('lastCol', 'Última columna'), TC.optCheck('bandedCols', 'Columnas con bandas')] }] },
+      { label: 'Estilos de tabla', items: [TC.styleGallery, { cmd: 'cellShade', label: 'Sombreado', icon: 'fill', size: 'lg', color: true, colorValue: '#DEEAF6' }] },
+      { label: 'Bordes', items: [
+        { cmd: 'borderStyles', label: 'Estilos de borde', icon: 'paraBorder', size: 'lg', menu: () => TC.borderStylesMenu() },
+        { stack: [TC.penStyleSelect, TC.penWidthSelect] },
+        { cmd: 'penColor', label: 'Color de la pluma', icon: 'pen', size: 'lg', color: true, colorValue: '#000000', colorOpts: { allowNone: false } },
+        { cmd: 'tableBorders', label: 'Bordes', icon: 'borders', size: 'lg', split: () => TC.bordersMenu() },
+        { cmd: 'borderPainter', label: 'Copiar borde', icon: 'brush', size: 'lg' },
+      ] },
+    ],
+  },
+  {
+    id: 'tableLayout', label: 'Disposición de tabla', contextual: true, groups: [
+      { label: 'Tabla', items: [{ stack: [{ cmd: 'tblSelect', label: 'Seleccionar', icon: 'cursor', showLabel: true, menu: () => TC.selectMenu() }, { cmd: 'tblGridlines', label: 'Ver líneas de división', icon: 'borders', showLabel: true }, { cmd: 'tableProps', label: 'Propiedades', icon: 'tableProps', showLabel: true }] }] },
+      { label: 'Dibujar', items: [{ cmd: 'drawTable', label: 'Dibujar tabla', icon: 'pen', size: 'lg' }, { cmd: 'eraser', label: 'Borrador', icon: 'eraser', size: 'lg' }] },
       { label: 'Filas y columnas', items: [
-        { cmd: 'rowAbove', label: 'Fila arriba', icon: 'rowAdd', size: 'lg' }, { cmd: 'rowBelow', label: 'Fila abajo', icon: 'rowAdd', size: 'lg', split: () => [{ label: 'Insertar filas…', run: () => TB.insertDialog('row') }] },
-        { cmd: 'colLeft', label: 'Columna a la izquierda', icon: 'colAdd', size: 'lg' }, { cmd: 'colRight', label: 'Columna a la derecha', icon: 'colAdd', size: 'lg', split: () => [{ label: 'Insertar columnas…', run: () => TB.insertDialog('col') }] },
+        { cmd: 'tblDelete', label: 'Eliminar', icon: 'rowDel', size: 'lg', menu: () => TC.deleteMenu() },
+        { cmd: 'rowAbove', label: 'Insertar arriba', icon: 'rowAdd', size: 'lg' }, { cmd: 'rowBelow', label: 'Insertar debajo', icon: 'rowAdd', size: 'lg', split: () => [{ label: 'Insertar filas…', run: () => TB.insertDialog('row') }] },
+        { stack: [{ cmd: 'colLeft', label: 'Insertar a la izquierda', icon: 'colAdd', showLabel: true }, { cmd: 'colRight', label: 'Insertar a la derecha', icon: 'colAdd', showLabel: true, split: () => [{ label: 'Insertar columnas…', run: () => TB.insertDialog('col') }] }] },
       ] },
-      { label: 'Eliminar', items: [{ stack: [{ cmd: 'delRow', label: 'Eliminar fila', icon: 'rowDel', showLabel: true }, { cmd: 'delCol', label: 'Eliminar columna', icon: 'colDel', showLabel: true }, { cmd: 'delTable', label: 'Eliminar tabla', icon: 'trash', showLabel: true }] }] },
-      { label: 'Combinar', items: [{ cmd: 'mergeCells', label: 'Combinar celdas', icon: 'merge', size: 'lg' }, { cmd: 'splitCells', label: 'Dividir celdas…', icon: 'splitCell', size: 'lg' }, { cmd: 'splitTable', label: 'Dividir tabla', icon: 'splitTable', size: 'lg' }] },
-      { label: 'Tamaño', items: [{ stack: [{ cmd: 'distRows', label: 'Distribuir filas', icon: 'distRows', showLabel: true }, { cmd: 'distCols', label: 'Distribuir columnas', icon: 'distCols', showLabel: true }, { cmd: 'optWidth', label: 'Ancho óptimo', icon: 'fitWidth', showLabel: true }] }] },
-      { label: 'Alineación', items: [{ stack: [{ cmd: 'vaTop', label: 'Arriba', icon: 'vaTop', showLabel: true }, { cmd: 'vaMiddle', label: 'Centro', icon: 'vaMiddle', showLabel: true }, { cmd: 'vaBottom', label: 'Abajo', icon: 'vaBottom', showLabel: true }] }] },
-      { label: 'Estilo', items: [
-        { cmd: 'tableStyle', label: 'Estilos de tabla', icon: 'tableStyle', size: 'lg', menu: () => TB.tableStyleMenu() },
-        { stack: [{ cmd: 'cellShade', label: 'Sombreado', icon: 'fill', color: true, colorValue: '#E3F2FD', showLabel: true }, { cmd: 'tableBorders', label: 'Bordes', icon: 'borders', showLabel: true, split: () => TB.BORDER_PRESETS.map(([k, l]) => ({ label: l, run: () => TB.applyBorders(k) })) }, { cmd: 'header', label: 'Fila de encabezado', icon: 'table', showLabel: true }] },
-      ] },
-      { label: 'Datos', items: [{ cmd: 'sortTable', label: 'Ordenar…', icon: 'sortAsc', size: 'lg' }, { cmd: 'tableFormula', label: 'Fórmula…', icon: 'sum', size: 'lg' }, { stack: [{ cmd: 'recalc', label: 'Actualizar fórmulas', icon: 'func', showLabel: true }, { cmd: 'tableToText', label: 'Convertir en texto…', icon: 'textTable', showLabel: true }] }] },
-      { label: 'Propiedades', items: [{ cmd: 'tableProps', label: 'Propiedades de tabla…', icon: 'tableProps', size: 'lg' }] },
+      { label: 'Combinar', items: [{ cmd: 'mergeCells', label: 'Combinar celdas', icon: 'merge', size: 'lg' }, { stack: [{ cmd: 'splitCells', label: 'Dividir celdas', icon: 'splitCell', showLabel: true }, { cmd: 'splitTable', label: 'Dividir tabla', icon: 'splitTable', showLabel: true }] }] },
+      { label: 'Tamaño de celda', items: [{ cmd: 'autofit', label: 'Autoajustar', icon: 'fitWidth', size: 'lg', menu: () => TC.autofitMenu() }, { stack: [TC.heightInput, TC.widthInput] }, { stack: [{ cmd: 'distRows', label: 'Distribuir filas', icon: 'distRows', showLabel: true }, { cmd: 'distCols', label: 'Distribuir columnas', icon: 'distCols', showLabel: true }] }] },
+      { label: 'Alineación', items: [TC.alignGrid, { cmd: 'textDir', label: 'Dirección del texto', icon: 'textDir', size: 'lg' }, { cmd: 'cellMargins', label: 'Márgenes de celda', icon: 'cellMargins', size: 'lg' }] },
+      { label: 'Datos', items: [{ cmd: 'sortTable', label: 'Ordenar', icon: 'sortAsc', size: 'lg' }, { cmd: 'repeatHeader', label: 'Repetir filas de encabezado', icon: 'repeatHead', size: 'lg' }, { cmd: 'tableToText', label: 'Convertir en texto', icon: 'textTable', size: 'lg' }, { cmd: 'tableFormula', label: 'Fórmula', icon: 'func', size: 'lg', split: () => [{ label: 'Fórmula…', run: () => TB.formulaDialog() }, { label: 'Actualizar fórmulas', icon: 'recover', run: () => TB.recalcAll() }] }] },
     ],
   },
   {
@@ -1633,6 +1656,7 @@ WD.init({ editor, state, shell, scroller, insertHTMLAtCursor, restoreSelection, 
 GX.init({ editor, shell, schedulePaginate, insertHTMLAtCursor, saveSelection, restoreSelection, selImg: () => selImg, contentWidth: () => pageDims().cw });
 IM.init({ editor, shell, schedulePaginate, selImg: () => selImg, selectImage, positionImgBox, contentWidth: () => pageDims().cw, zoom: () => state.zoom / 100 });
 TB.init({ editor, shell, currentBlock, restoreSelection, saveSelection, schedulePaginate, selectedBlocks, layoutTabs: () => F.layoutTabs?.() });
+TC.init({ editor, shell, restoreSelection, saveSelection, schedulePaginate });
 FX.init({ editor, selectedBlocks, restoreSelection, saveSelection, markDirty: () => shell.markDirty(), schedulePaginate, reflectState, FONTS, applySpanStyles, exec });
 F3.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, schedulePaginate, paginate, setContent: (html, s) => setContent(html, s), zoomWidth: () => onCommand('zoomWidth'), setZoom: (v) => zoom.set(v) });
 adapter.onPrefs = (p) => { editor.spellcheck = p.spellcheck !== false; };
@@ -1651,4 +1675,4 @@ schedulePaginate();
 shell.start();
 
 // Para pruebas automáticas
-window.__escribiente = { IM, GX, WD, SC, CC, VW, DZ, FXT, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };
+window.__escribiente = { TC, IM, GX, WD, SC, CC, VW, DZ, FXT, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };
