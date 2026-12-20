@@ -843,7 +843,11 @@ function makePres(tpl) {
     ];
   } else p.slides = [S('title')];
   // plantillas en el idioma de la interfaz
-  for (const s of p.slides) for (const o of s.objects) if (o.html) o.html = localizeHtml(o.html);
+  for (const s of p.slides) for (const o of s.objects) {
+    if (o.html) o.html = localizeHtml(o.html);
+    if (o.type === 'table') for (const row of o.rows) for (const c of row) c.text = t(c.text);
+    if (o.type === 'chart') { o.title = t(o.title); o.data.cats = o.data.cats.map((x) => t(x)); for (const sr of o.data.series) sr.name = t(sr.name); }
+  }
   return p;
 }
 const tplThumb = (bg, fg, acc) => `<div style="height:100%;background:${bg};display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px"><div style="width:62%;height:9px;border-radius:3px;background:${fg}"></div><div style="width:40%;height:5px;border-radius:3px;background:${acc}"></div></div>`;

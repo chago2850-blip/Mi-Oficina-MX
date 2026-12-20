@@ -86,7 +86,7 @@ export function buildPro(id, { wb, s, uid, t, L }) {
       { id: uid(), type: 'lt', range: `D4:D${tr}`, value: 0, style: { color: '#C00000' } },
     ];
     widths(180, 110, 110, 110, 90, 130); s.freeze = { rows: 3, cols: 0 };
-    chart({ type: 'column', range: `A3:C${tr - 1}`, title: 'Estimado vs. real', x: 760, y: 40, w: 480, h: 300 });
+    chart({ type: 'column', range: `A3:C${tr - 1}`, title: 'Estimado vs. real', x: 760, y: 100, w: 480, h: 300 });
   } else if (id === 'inventario') {
     const rows = [...title('Control de inventario', 'Almacén central · Actualiza las existencias y revisa la columna Estado', 8), ['Código', 'Categoría', 'Producto', 'Existencia', 'Mínimo', 'Costo unitario', 'Valor', 'Estado']];
     const items = [['P-001', 'Papelería', 'Papel bond carta (caja)', 42, 20, 520], ['P-002', 'Consumibles', 'Tóner negro', 6, 8, 1350], ['P-003', 'Papelería', 'Bolígrafo azul (caja)', 15, 10, 95], ['P-004', 'Mobiliario', 'Silla operativa', 4, 2, 2390], ['P-005', 'Tecnología', 'Memoria USB 64 GB', 9, 12, 180], ['P-006', 'Papelería', 'Engrapadora', 11, 5, 145], ['P-007', 'Tecnología', 'Cable HDMI 2 m', 3, 6, 120], ['P-008', 'Mobiliario', 'Archivero 4 cajones', 2, 1, 4100]];
@@ -104,7 +104,7 @@ export function buildPro(id, { wb, s, uid, t, L }) {
     ];
     s.validations = [{ id: uid(), range: `B4:B${tr + 40}`, type: 'list', list: ['Papelería', 'Consumibles', 'Mobiliario', 'Tecnología'].map(t) }];
     widths(70, 110, 200, 85, 70, 110, 110, 110); s.freeze = { rows: 3, cols: 3 };
-    chart({ type: 'bar', range: `C3:E${tr - 1}`, title: 'Existencia y mínimo por producto', x: 960, y: 40, w: 430, h: 340 });
+    chart({ type: 'bar', range: `C3:E${tr - 1}`, title: 'Existencia y mínimo por producto', x: 960, y: 100, w: 430, h: 340 });
   } else if (id === 'nomina') {
     const rows = [...title('Nómina quincenal', 'Periodo: 1 al 15 del mes · Cálculo de referencia: ajusta los porcentajes a tu caso', 9), ['Empleado', 'Puesto', 'Salario diario', 'Días', 'Percepciones', 'Bono', 'ISR (aprox.)', 'IMSS (aprox.)', 'Neto a pagar']];
     const emp = [['Ana López', 'Administración', 520, 15, 800], ['Bruno Díaz', 'Ventas', 480, 15, 1200], ['Carla Ruiz', 'Contabilidad', 610, 15, 0], ['Diego Mora', 'Almacén', 390, 14, 0], ['Elena Paz', 'Atención a clientes', 430, 15, 500], ['Fernando Gil', 'Sistemas', 700, 15, 1000]];
@@ -119,7 +119,7 @@ export function buildPro(id, { wb, s, uid, t, L }) {
     for (const r of [tr, tr + 1]) { st(r, 0, { b: true, color: A }); st(r, 2, { fmt: '0.0%', bg: '#FFF2CC', border: B('#BF9000') }); }
     st(tr - 1, 8, { color: A, size: 12 });
     widths(150, 160, 110, 55, 120, 90, 110, 110, 130); s.freeze = { rows: 3, cols: 1 };
-    chart({ type: 'doughnut', range: `A${tr + 4}:B${tr + 7}`, title: '¿A dónde va la nómina?', x: 1080, y: 40, w: 380, h: 300 });
+    chart({ type: 'doughnut', range: `A${tr + 4}:B${tr + 7}`, title: '¿A dónde va la nómina?', x: 1080, y: 100, w: 380, h: 300 });
   } else if (id === 'flujo') {
     const M = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun'];
     const cols = M.length + 2; const C = (i) => String.fromCharCode(66 + i); const last = C(M.length - 1); const TC = C(M.length);
@@ -156,7 +156,7 @@ export function buildPro(id, { wb, s, uid, t, L }) {
     fmt(3, 20, 1, cols - 1, MONEY0);
     s.cf = [{ id: uid(), type: 'lt', range: `B19:${TC}19`, value: 0, style: { color: '#C00000' } }];
     widths(170, ...M.map(() => 95), 110); s.freeze = { rows: 3, cols: 1 };
-    chart({ type: 'combo', range: `A23:${last}26`, byRows: true, headers: true, catCol: true, lineSeries: [2], title: 'Ingresos, egresos y saldo', x: 860, y: 40, w: 520, h: 320 });
+    chart({ type: 'combo', range: `A23:${last}26`, byRows: true, headers: true, catCol: true, lineSeries: [2], title: 'Ingresos, egresos y saldo', x: 860, y: 100, w: 520, h: 320 });
   } else if (id === 'gastos') {
     const cats = ['Vivienda', 'Comida', 'Transporte', 'Salud', 'Entretenimiento', 'Educación', 'Otros'];
     const rows = [...title('Control de gastos', 'Registra cada gasto; el resumen y la gráfica se actualizan solos', 9), ['Fecha', 'Concepto', 'Categoría', 'Monto', '', 'Categoría', 'Total', 'Presupuesto', 'Disponible']];
@@ -175,6 +175,6 @@ export function buildPro(id, { wb, s, uid, t, L }) {
     s.cf = [{ id: uid(), type: 'lt', range: `I4:I${kr + 1}`, value: 0, style: { bg: '#FFC7CE', color: '#9C0006' } }, { id: uid(), type: 'bar', range: `G4:G${kr}`, color: '#B4A7D6' }];
     s.validations = [{ id: uid(), range: `C${n0}:C${nLast}`, type: 'list', list: cats.map(t) }];
     widths(95, 190, 130, 100, 24, 130, 100, 110, 110); s.freeze = { rows: 3, cols: 0 };
-    chart({ type: 'pie', range: `F3:G${kr}`, title: 'Gastos por categoría', x: 1070, y: 40, w: 400, h: 320 });
+    chart({ type: 'pie', range: `F3:G${kr}`, title: 'Gastos por categoría', x: 1070, y: 100, w: 400, h: 320 });
   }
 }

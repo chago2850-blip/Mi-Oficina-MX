@@ -68,7 +68,7 @@ ${head('CERTIFICACIONES', C)}
     html: () => {
       const C = '#1F3864';
       return `
-${lay(`<tr>${td(`<p style="font-size:20pt;font-weight:bold;color:${C};margin:0">Nombre de tu negocio</p><p style="color:#6B7280;font-size:10pt;margin:0">Calle y número, colonia · Ciudad, Estado, C.P.<br>RFC: XAXX010101000 · 744 000 0000 · ventas@tunegocio.mx</p>`)}${td(`<p style="font-size:26pt;font-weight:bold;color:#2E75B6;text-align:right;margin:0;letter-spacing:2px">FACTURA</p><p style="text-align:right;font-size:10pt;margin:0">Folio: <b>A-0001</b><br>Fecha: ${today()}<br>Vence: 30 días</p>`)}</tr>`, [60, 40])}
+${lay(`<tr>${td(`<p style="font-size:20pt;font-weight:bold;color:${C};margin:0">Nombre de tu negocio</p><p style="color:#6B7280;font-size:10pt;margin:0">Calle y número, colonia · Ciudad, Estado, C.P.<br>RFC: XAXX010101000 · 744 000 0000 · ventas@tunegocio.mx</p>`)}${td(`<p style="font-size:26pt;font-weight:bold;color:#2E75B6;text-align:right;margin:0;letter-spacing:2px">FACTURA</p><p style="text-align:right;font-size:10pt;margin:0">Folio: <b>A-0001</b><br>Fecha: <span>${today()}</span><br>Vence: 30 días</p>`)}</tr>`, [60, 40])}
 <p><br></p>
 ${lay(`<tr>${td(`<p style="color:#FFFFFF;font-weight:bold;margin:0">FACTURAR A</p>`, `background:${C}`)}${td(`<p style="color:#FFFFFF;font-weight:bold;margin:0">ENVIAR A</p>`, `background:${C}`)}</tr><tr>${td('<p style="margin:0">Nombre del cliente<br>Empresa del cliente<br>Dirección completa<br>RFC del cliente</p>', 'background:#EEF3FA')}${td('<p style="margin:0">Nombre de quien recibe<br>Dirección de entrega<br>Teléfono</p>', 'background:#EEF3FA')}</tr>`, [50, 50])}
 <p><br></p>
@@ -99,7 +99,7 @@ ${lay(`<tr>${td('<b>PARA:</b>', 'width:18%')}${td('Nombre y cargo del destinatar
 <p><br></p><p><br></p><p><br></p>
 <p style="background:#1F3864;color:#FFFFFF;font-size:12pt;letter-spacing:2px;padding:8px 14px;margin:0">INFORME ANUAL 2026</p>
 <p style="background:#1F3864;color:#FFFFFF;font-size:34pt;font-weight:bold;padding:10px 14px 4px;margin:0;line-height:1.1">Resultados y metas de la organización</p>
-<p style="background:#1F3864;color:#BDD7EE;font-size:14pt;padding:4px 14px 18px;margin:0">Dirección General · ${today()}</p>
+<p style="background:#1F3864;color:#BDD7EE;font-size:14pt;padding:4px 14px 18px;margin:0">Dirección General · <span>${today()}</span></p>
 <p style="border-bottom:6px solid #C9A227;margin:0 0 20px"></p>
 <p><br></p><p><br></p><p><br></p><p><br></p><p><br></p>
 <p style="color:#6B7280">Preparado por: Nombre Apellido<br>Área: Planeación y Evaluación<br>Versión 1.0</p>
@@ -141,7 +141,7 @@ ${lay(`<tr>${td('<p style="text-align:center">______________________<br>Nombre A
     html: () => `
 <p style="color:#C55A11;font-weight:bold;letter-spacing:2px;margin-bottom:0">PROPUESTA COMERCIAL</p>
 <p style="font-size:28pt;font-weight:bold;color:#262626;margin:0;line-height:1.15">Sitio web y tienda en línea para Nombre del cliente</p>
-<p style="color:#6B7280;border-bottom:3px solid #ED7D31;padding-bottom:6px">Preparada por Tu empresa · ${today()} · Vigencia: 30 días</p>
+<p style="color:#6B7280;border-bottom:3px solid #ED7D31;padding-bottom:6px">Preparada por Tu empresa · <span>${today()}</span> · Vigencia: 30 días</p>
 <h1 style="color:#C55A11">Entendemos tu necesidad</h1>
 <p style="text-align:justify">Hoy la mayoría de tus ventas se hacen por teléfono y redes sociales, lo que hace difícil dar seguimiento a los pedidos y llegar a clientes nuevos. Proponemos una tienda en línea sencilla de administrar, con pagos seguros y envíos a todo el país.</p>
 <h1 style="color:#C55A11">Qué incluye</h1>
@@ -151,13 +151,13 @@ ${grid('grid4-naranja', [['Concepto', 'Tiempo', 'Precio'], ['Diseño y contenido
 <h1 style="color:#C55A11">Siguientes pasos</h1>
 <ol><li>Aprobar esta propuesta y el calendario.</li><li>Anticipo de 50 % para iniciar.</li><li>Reunión de arranque la semana siguiente.</li></ol>
 <p><br></p>
-<p>Aceptado por: ______________________ &nbsp;&nbsp; Fecha: ______________</p>`,
+<p>Aceptado por: ______________________ &nbsp;&nbsp; <span>Fecha: ______________</span></p>`,
   },
   {
     id: 'oficio', name: 'Oficio institucional',
     html: () => `
 ${lay(`<tr>${td('<p style="font-weight:bold;margin:0">NOMBRE DE LA DEPENDENCIA</p><p style="margin:0;font-size:10pt">Unidad administrativa<br>Sección o departamento</p>', 'border-bottom:2px solid #6B1D2E')}${td('<p style="text-align:right;margin:0;font-size:10pt">Oficio núm.: <b>000/2026</b><br>Expediente: 0.0/00<br><b>Asunto:</b> Solicitud de información</p>', 'border-bottom:2px solid #6B1D2E')}</tr>`, [55, 45])}
-<p style="text-align:right">Acapulco, Guerrero, a ${today()}</p>
+<p style="text-align:right">Acapulco, Guerrero, a <span>${today()}</span></p>
 <p><br></p>
 <p><b>C. NOMBRE APELLIDO</b><br>CARGO DEL DESTINATARIO<br>DEPENDENCIA O UNIDAD<br>P R E S E N T E</p>
 <p><br></p>
@@ -175,7 +175,7 @@ ${lay(`<tr>${td('<p style="font-weight:bold;margin:0">NOMBRE DE LA DEPENDENCIA</
     id: 'boletin', name: 'Boletín informativo',
     html: () => `
 <p style="background:#2E9A8C;color:#FFFFFF;font-size:30pt;font-weight:bold;padding:12px 16px 2px;margin:0">El Boletín</p>
-<p style="background:#2E9A8C;color:#D7F2EE;padding:0 16px 10px;margin:0">Noticias de nuestra comunidad · Número 8 · ${today()}</p>
+<p style="background:#2E9A8C;color:#D7F2EE;padding:0 16px 10px;margin:0">Noticias de nuestra comunidad · Número 8 · <span>${today()}</span></p>
 <p><br></p>
 ${lay(`<tr>${td(`<h2 style="color:#1E6B61;margin-top:0">Inauguramos la nueva biblioteca</h2>
 <p style="text-align:justify">Después de seis meses de trabajo, la biblioteca abre sus puertas con más de 2,000 libros, una sala de cómputo y un espacio para niños. Gracias a las familias que donaron libros y tiempo.</p>
@@ -195,7 +195,7 @@ ${lay(`<tr>${td(`<h2 style="color:#1E6B61;margin-top:0">Inauguramos la nueva bib
     html: () => `
 <p style="text-align:center;color:#2F75B5;font-weight:bold;letter-spacing:3px;margin-bottom:0">FORO REGIONAL 2026</p>
 <p style="text-align:center;font-size:28pt;font-weight:bold;margin:0">Innovación para el turismo</p>
-<p style="text-align:center;color:#6B7280;border-bottom:2px solid #2F75B5;padding-bottom:8px">${today()} · Centro de Convenciones · Acapulco, Guerrero</p>
+<p style="text-align:center;color:#6B7280;border-bottom:2px solid #2F75B5;padding-bottom:8px"><span>${today()}</span> · Centro de Convenciones · Acapulco, Guerrero</p>
 <p><br></p>
 ${grid('grid4-azulclaro', [['Hora', 'Actividad', 'Ponente', 'Sala'], ['9:00', 'Registro y café de bienvenida', '—', 'Vestíbulo'], ['9:30', 'Inauguración', 'Comité organizador', 'Principal'], ['10:00', 'Conferencia: el visitante digital', 'Nombre Apellido', 'Principal'], ['11:00', 'Panel: destinos sostenibles', 'Cuatro invitados', 'Principal'], ['12:30', 'Talleres simultáneos', 'Varios', 'Salas A y B'], ['14:00', 'Comida', '—', 'Terraza'], ['15:30', 'Casos de éxito locales', 'Empresarios de la región', 'Principal'], ['17:00', 'Conclusiones y clausura', 'Comité organizador', 'Principal']], 'header,banded,firstCol', [12, 46, 26, 16])}
 <p><br></p>
