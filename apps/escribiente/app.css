@@ -60,8 +60,9 @@
 .ruler { position: sticky; top: 0; z-index: 3; height: 22px; background: var(--chrome); border-bottom: 1px solid var(--line); }
 .ruler .track { position: absolute; top: 4px; height: 14px; background: #fff; border: 1px solid var(--line-2); border-radius: 2px; }
 .ruler .track .m { position: absolute; top: 0; bottom: 0; background: var(--chrome-2); }
-.ruler .tick { position: absolute; bottom: 0; width: 1px; background: #A9ADBD; }
-.ruler .lab { position: absolute; top: 1px; font-size: 9px; color: var(--ink-3); transform: translateX(-50%); }
+.ruler .tick { position: absolute; top: 10px; height: 3px; width: 1px; background: #8E93A6; }
+.ruler .tick.half { top: 8.5px; height: 6px; }
+.ruler .lab { position: absolute; top: 5px; line-height: 12px; font-size: 9px; color: var(--ink-2); transform: translateX(-50%); pointer-events: none; }
 
 .stylegal .gi { width: 92px; }
 .stylegal .gi b { font-weight: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -458,3 +459,30 @@ img.chart { cursor: default; }
 .doc td.terase.right, .doc th.terase.right { box-shadow: inset -3px 0 0 #E0457B; }
 .tdraw-ghost { position: fixed; z-index: 50; border: 1px dashed #333; pointer-events: none; }
 @media print { .doc.tgridlines td, .doc.tgridlines th { outline: none; } }
+
+/* Reglas como Word (0.23): regla vertical, marcas de columnas de tabla y barra de desplazamiento siempre visible */
+.scroller { left: 22px; }
+.vruler { position: absolute; left: 0; top: 0; bottom: 0; width: 22px; background: var(--chrome); border-right: 1px solid var(--line); overflow: hidden; z-index: 3; }
+.vruler .track { position: absolute; left: 4px; width: 13px; background: #fff; border: 1px solid var(--line-2); border-radius: 2px; }
+.vruler .track .m { position: absolute; left: 0; right: 0; background: var(--chrome-2); }
+.vruler .tick { position: absolute; left: 9.5px; width: 3px; height: 1px; background: #8E93A6; }
+.vruler .tick.half { left: 8px; width: 6px; }
+.vruler .lab { position: absolute; left: 4px; width: 15px; line-height: 12px; text-align: center; font-size: 9px; color: var(--ink-2); transform: translateY(-50%) rotate(-90deg); pointer-events: none; }
+.vruler .mhandle { position: absolute; left: 3px; width: 17px; height: 7px; transform: translateY(-3px); cursor: row-resize; z-index: 1; }
+.vruler .mhandle:hover { background: rgba(0,0,0,.1); }
+.vruler .rtip { position: absolute; left: 24px; transform: translateY(-50%); background: var(--ink, #222); color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px; white-space: nowrap; pointer-events: none; }
+body[data-theme="dark"] .vruler .track { background: #2C2F3C; }
+.ruler .tcolmark { position: absolute; top: 4px; width: 9px; height: 14px; transform: translateX(-4.5px); cursor: col-resize; z-index: 2; background: repeating-linear-gradient(135deg, #B7BBC8 0 1.5px, #E8E9EE 1.5px 3px); border: 1px solid #9DA2B3; border-radius: 1px; box-sizing: border-box; }
+.ruler .tcolmark:hover { border-color: var(--accent); }
+body:is(.view-draft, .view-web, .view-outline, .multi-page, .reading-mode, .focus-mode, .no-ruler) .vruler { display: none; }
+body:is(.view-draft, .view-web, .view-outline, .multi-page, .reading-mode, .focus-mode, .no-ruler) .scroller { left: 0; }
+body.no-ruler .ruler { display: none; }
+/* barra de desplazamiento vertical siempre visible a la derecha del documento, como en Word */
+.scroller::-webkit-scrollbar { width: 14px; height: 14px; }
+.scroller::-webkit-scrollbar-track { background: var(--chrome); border-left: 1px solid var(--line); }
+.scroller::-webkit-scrollbar-thumb { background: #B9BCC8; border-radius: 7px; border: 3px solid var(--chrome); min-height: 40px; }
+.scroller::-webkit-scrollbar-thumb:hover { background: #9196A8; }
+.scroller::-webkit-scrollbar-corner { background: var(--chrome); }
+body[data-theme="dark"] .scroller::-webkit-scrollbar-thumb { background: #5A5E70; }
+.ruler .track .m, .vruler .track .m { background: #D3D6DF; }
+body[data-theme="dark"] .ruler .track .m, body[data-theme="dark"] .vruler .track .m { background: #1D1F28; }

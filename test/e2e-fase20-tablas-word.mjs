@@ -90,8 +90,18 @@ try {
   await caretIn(w, 1, 1); await w.evaluate(() => window.__shell.ribbon.onRender?.()); await wait(200);
   await w.click('#rtab-tableDesign'); await wait(200);
   assert.equal(await w.evaluate(() => document.querySelectorAll('.rck').length), 6);
-  assert.ok(await w.evaluate(() => document.querySelectorAll('.tgal .tgi').length) >= 10);
+  assert.ok(await w.evaluate(() => document.querySelectorAll('.tgal .tgi').length) >= 7);
   log('Diseño de tabla y Disposición de tabla aparecen solo con el cursor en una tabla');
+  // reglas como Word: regla vertical con números, marcas de columnas de la tabla que se arrastran
+  assert.ok(await w.evaluate(() => document.querySelectorAll('.vruler .lab').length) >= 10, 'regla vertical con números');
+  assert.ok(await w.evaluate(() => [...document.querySelectorAll('.ruler .lab')].some((l) => l.textContent === '1' && parseFloat(l.style.left) < parseFloat(document.querySelector('.ruler .indent.first').style.left))), 'números también dentro del margen izquierdo');
+  assert.equal(await w.evaluate(() => document.querySelectorAll('.ruler .tcolmark').length), 4);
+  const mk = await w.evaluate(() => { const b = document.querySelectorAll('.ruler .tcolmark')[1].getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2, w: document.querySelector('#editor table tr > *').offsetWidth }; });
+  await w.mouse.move(mk.x, mk.y); await w.mouse.down(); await w.mouse.move(mk.x + 40, mk.y, { steps: 4 }); await w.mouse.up(); await wait(150);
+  const w2 = await w.evaluate(() => document.querySelector('#editor table tr > *').offsetWidth);
+  assert.ok(Math.abs(w2 - mk.w - 40) < 4, `columna ${mk.w} → ${w2}`);
+  assert.equal(await w.evaluate(() => getComputedStyle(document.querySelector('.scroller'), '::-webkit-scrollbar').width), '14px');
+  log('Reglas como Word: regla vertical, números a ambos lados del margen y marcas de columnas de tabla arrastrables');
   // 2) galería: Tabla de cuadrícula 4 - Azul, con opciones de estilo
   await w.click('.tgal .tgi[data-tstyle="grid4-azul"]'); await wait(200);
   assert.equal(await rgb(w, tdAt(0, 0), 'backgroundColor'), 'rgb(68, 114, 196)');

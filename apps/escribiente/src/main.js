@@ -10,6 +10,7 @@ import * as FX from './formato.js';
 import * as ES from './estilos.js';
 import * as TB from './tablas.js';
 import * as TC from './tabla-cinta.js';
+import * as RG from './reglas.js';
 import * as IN from './insertar.js';
 import * as PG from './pagina.js';
 import * as HT from './herramientas.js';
@@ -88,7 +89,7 @@ function buildWorkspace(ws) {
     if (e.target !== pagesEl && e.target !== editor && !e.target.classList.contains('sheet')) return;
     clickAndType(e.clientX, e.clientY);
   });
-  document.addEventListener('selectionchange', () => { if (editor.contains(document.getSelection().anchorNode)) { saveSelection(); reflectState(); F.refreshStylesPane(); const b = currentBlock(); if (b !== drawRuler.block) { drawRuler.block = b; drawRuler(); } } });
+  document.addEventListener('selectionchange', () => { if (editor.contains(document.getSelection().anchorNode)) { saveSelection(); reflectState(); F.refreshStylesPane(); const b = currentBlock(); if (b !== drawRuler.block) { drawRuler.block = b; drawRuler(); } else RG.drawV(); } });
   scroller.addEventListener('scroll', () => { updateStatusPage(); positionImgBox(); });
   new ResizeObserver(() => schedulePaginate()).observe(editor);
   imgBox.addEventListener('mousedown', startImgResize);
@@ -642,14 +643,12 @@ function drawRuler() {
   const track = h('div', { class: 'track', style: { left: `${left}px`, width: `${W}px` } },
     h('div', { class: 'm', style: { left: 0, width: `${p.ml * z}px` } }), h('div', { class: 'm', style: { right: 0, width: `${p.mr * z}px` } }));
   ruler.append(track);
-  const cmW = CM * z;
-  for (let c = 0; c * cmW <= W - p.ml * z; c += 0.5) {
-    const x = left + p.ml * z + c * cmW;
-    if (c % 1 === 0 && c > 0) ruler.append(h('div', { class: 'lab', style: { left: `${x}px` } }, String(c)));
-    else ruler.append(h('div', { class: 'tick', style: { left: `${x}px`, height: c % 1 ? '4px' : '7px' } }));
-  }
+  // como Word: números a los dos lados del margen izquierdo, contados desde el margen
+  RG.ticks(ruler, { start: left, end: left + W, origin: left + p.ml * z, cm: CM * z });
   F.drawIndentMarkers(left + p.ml * z, z, p.w - p.ml - p.mr, p);
   F.drawTabMarkers(left + p.ml * z, z, p.w - p.ml - p.mr);
+  RG.drawTableMarks(left);
+  RG.drawV();
 }
 
 // ------------------------------------------------------------------ barra de estado
@@ -699,6 +698,7 @@ function reflectState() {
   const sid = b?.dataset?.style && state.styles?.[b.dataset.style] ? b.dataset.style : null;
   $$('.stylegal .gi').forEach((g) => g.classList.toggle('on', sid ? g.dataset.sid === sid : (g.dataset.style === kind && !g.dataset.sid)));
   const inTable = !!(b && b.closest('table'));
+  r.setOn('toggleRuler', !document.body.classList.contains('no-ruler'));
   r.setContextual('tableDesign', inTable);
   r.setContextual('tableLayout', inTable);
   if (inTable) TC.sync(); else if (TC.mode) TC.setMode(null);
@@ -1306,6 +1306,7 @@ async function onCommand(cmd, arg) {
     case 'cellMargins': return TC.cellMarginsDialog();
     case 'repeatHeader': return TC.toggleRepeatHeader();
     case 'tblDelete': case 'tblSelect': case 'autofit': return;
+    case 'toggleRuler': { const off = document.body.classList.toggle('no-ruler'); localStorage.setItem('escribiente.noRuler', off ? '1' : '0'); shell.ribbon.setOn('toggleRuler', !off); applyZoom(); drawRuler(); return; }
     case 'chart3d': if (selImg?.classList.contains('chart')) shell.ribbon.setOn('chart3d', GX.toggle3d(selImg)); return;
     case 'sortTable': return TB.sortDialog();
     case 'tableFormula': return TB.formulaDialog();
@@ -1541,7 +1542,7 @@ const TABS = [
   {
     id: 'view', label: 'Vista', groups: [
       { label: 'Vistas', items: [{ cmd: 'readingMode', label: 'Modo lectura', icon: 'doc', size: 'lg' }, { cmd: 'viewPrint', label: 'Diseño de impresión', icon: 'viewPrint', size: 'lg' }, { cmd: 'viewWeb', label: 'Diseño web', icon: 'viewWeb', size: 'lg' }, { stack: [{ cmd: 'viewOutline', label: 'Esquema', icon: 'viewOutline', showLabel: true }, { cmd: 'viewDraft', label: 'Borrador', icon: 'viewDraft', showLabel: true }, { cmd: 'focusMode', label: 'Modo enfoque', icon: 'zoomIn', showLabel: true }] }] },
-      { label: 'Mostrar', items: [{ cmd: 'navPane', label: 'Panel de navegación', icon: 'styles', size: 'lg' }] },
+      { label: 'Mostrar', items: [{ cmd: 'navPane', label: 'Panel de navegación', icon: 'styles', size: 'lg' }, { cmd: 'toggleRuler', label: 'Regla', icon: 'pageSetup', size: 'lg' }] },
       { label: 'Zoom', items: [{ cmd: 'zoomReset', label: '100 %', icon: 'zoomIn', size: 'lg' }, { cmd: 'zoomWidth', label: 'Ancho de página', icon: 'columns', size: 'lg' }, { cmd: 'zoomPage', label: 'Página completa', icon: 'doc', size: 'lg' }, { cmd: 'multiPage', label: 'Varias páginas', icon: 'multiPage', size: 'lg' }] },
     ],
   },
@@ -1660,6 +1661,8 @@ GX.init({ editor, shell, schedulePaginate, insertHTMLAtCursor, saveSelection, re
 IM.init({ editor, shell, schedulePaginate, selImg: () => selImg, selectImage, positionImgBox, contentWidth: () => pageDims().cw, zoom: () => state.zoom / 100 });
 TB.init({ editor, shell, currentBlock, restoreSelection, saveSelection, schedulePaginate, selectedBlocks, layoutTabs: () => F.layoutTabs?.() });
 TC.init({ editor, shell, restoreSelection, saveSelection, schedulePaginate });
+RG.init({ scroller, pagesEl, ruler, editor, state, CM, setSectionPage: (o) => secPage(o), markDirty: () => shell.markDirty(), schedulePaginate });
+if (localStorage.getItem('escribiente.noRuler') === '1') document.body.classList.add('no-ruler');
 FX.init({ editor, selectedBlocks, restoreSelection, saveSelection, markDirty: () => shell.markDirty(), schedulePaginate, reflectState, FONTS, applySpanStyles, exec });
 F3.init({ editor, state, shell, insertHTMLAtCursor, restoreSelection, saveSelection, schedulePaginate, paginate, setContent: (html, s) => setContent(html, s), zoomWidth: () => onCommand('zoomWidth'), setZoom: (v) => zoom.set(v) });
 adapter.onPrefs = (p) => { editor.spellcheck = p.spellcheck !== false; };
