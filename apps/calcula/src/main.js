@@ -15,6 +15,7 @@ import * as CE from './celdas.js';
 import * as DT from './datos.js';
 import * as AN from './analisis.js';
 import * as GR from './graficos.js';
+import * as PL from './plantillas.js';
 import * as X1 from './excel1.js';
 import * as X2 from './excel2.js';
 import * as RV from './revisar.js';
@@ -443,7 +444,8 @@ function emptyBook(tpl) {
   const L = (rows) => rows.map((r) => r.map((v) => (typeof v === 'string' && v && !v.startsWith('=') ? t(v) : v)));
   wb.reset();
   const s = wb.addSheet();
-  if (tpl === 'presupuesto') {
+  if (PL.isPro(tpl)) PL.buildPro(tpl, { wb, s, uid, t, L });
+  else if (tpl === 'presupuesto') {
     const rows = [['Presupuesto mensual', '', '', ''], ['', '', '', ''], ['Concepto', 'Presupuesto', 'Real', 'Diferencia'], ['Renta', 8500, 8500, '=B4-C4'], ['Luz y agua', 900, 1040, '=B5-C5'], ['Internet y teléfono', 650, 650, '=B6-C6'], ['Despensa', 4500, 4820, '=B7-C7'], ['Transporte', 1600, 1350, '=B8-C8'], ['Ahorro', 2000, 2000, '=B9-C9'], ['Total', '=SUM(B4:B9)', '=SUM(C4:C9)', '=B10-C10']];
     wb.hf.setSheetContent(s.id, L(rows));
     s.merges.push({ r1: 0, c1: 0, r2: 0, c2: 3 });
@@ -490,6 +492,7 @@ const adapter = {
     { id: 'presupuesto', name: 'Presupuesto mensual', thumb: gridThumb(true, '#DFF5EE') },
     { id: 'ventas', name: 'Ventas por mes', thumb: gridThumb(true, '#0E9C74') },
     { id: 'asistencia', name: 'Lista de asistencia', thumb: gridThumb(true, '#B9E9D9') },
+    ...PL.PRO_TEMPLATES.map((x) => ({ id: x.id, name: x.name, thumb: PL.proThumb(x.id) })),
   ],
   exportFormats: [
     { ext: 'xlsx', ic: 'sheet', label: 'Libro de Excel (.xlsx)', desc: 'Compatible con otras hojas de cálculo.' },
