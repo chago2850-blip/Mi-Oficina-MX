@@ -290,7 +290,9 @@ class Builder {
     if (ds.keeplines) p.keepLines = true;
     if (ds.pbb) p.pageBreakBefore = true;
     if (ds.widow === '0') p.widowControl = false;
-    const border = {};
+    // una celda con texto directo: sus bordes y su sombreado ya son de la celda, no del párrafo
+    if (el.tagName === 'TD' || el.tagName === 'TH') return p;
+const border = {};
     for (const s of ['top', 'right', 'bottom', 'left']) {
       const S = s[0].toUpperCase() + s.slice(1);
       const b = cssBorder(st[`border${S}Style`], st[`border${S}Width`], st[`border${S}Color`], lenPx(st[`padding${S}`]));

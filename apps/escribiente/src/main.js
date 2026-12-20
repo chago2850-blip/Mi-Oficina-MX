@@ -1,6 +1,10 @@
 // Escribiente — procesador de textos de Mi Oficina MX. GPL-3.0-or-later
 import { OfficeShell, h, $, $$, icon, toast, modal, form, dropdown, esc, api, closeDropdown, localizeHtml, tf, t } from '../../shared/office.js';
-import { TEMPLATES, thumb } from './templates.js';
+import { TEMPLATES as BASE_TEMPLATES, thumb } from './templates.js';
+import { PRO_TEMPLATES, proThumb, pageCm } from './plantillas-pro.js';
+const TEMPLATES = [...BASE_TEMPLATES, ...PRO_TEMPLATES];
+// vista previa con los estilos de tabla ya aplicados
+function styledThumb(t) { const d = document.createElement('div'); d.innerHTML = proThumb(t); for (const tb of d.querySelectorAll('table[data-tstyle]')) TB.restyle(tb); return d.innerHTML; }
 import { htmlToDocx } from './docx-out.js';
 import { docxToHtml, textToHtml, markdownToHtml, sanitize, htmlToText } from './docx-in.js';
 import { readCoreProps } from '../../shared/coreprops.js';
@@ -1056,7 +1060,7 @@ const adapter = {
   saveExt: 'docx',
   docIcon: 'doc',
   homeHint: 'Escribe cartas, reportes y documentos que se abren en cualquier procesador de textos.',
-  templates: TEMPLATES.map((t) => ({ ...t, thumb: thumb(t) })),
+  templates: TEMPLATES.map((t) => ({ ...t, thumb: PRO_TEMPLATES.includes(t) ? styledThumb(t) : thumb(t) })),
   exportFormats: [
     { ext: 'docx', ic: 'doc', label: 'Documento de Word (.docx)', desc: 'Para editar en cualquier procesador de textos compatible.' },
     { ext: 'odt', ic: 'doc', label: 'Documento ODF (.odt)', desc: 'Formato abierto, compatible con LibreOffice y otros procesadores.' },
@@ -1073,7 +1077,9 @@ const adapter = {
     state.header = ''; state.footer = ''; state.defTab = null; state.styles = {}; state.chapnum = null; Object.assign(state, { protect: null, design: null, headerFirst: '', footerFirst: '', headerEven: undefined, footerEven: undefined, hfFirst: false, hfOddEven: false, hfStyle: null, firstPageNum: 1, pageNumFmt: undefined, pageBorder: null, lineNum: null, hyphenate: false }); state.pageNumbers = tplId === 'reporte' ? 'footer-center' : 'none';
     Object.assign(state, { comments: [], footnotes: {}, endnotes: {}, sources: [], track: false, watermark: null, pageColor: null, merge: null });
     editor.classList.remove('tracking');
+    if (t.page) Object.assign(state.page, pageCm(t.page));
     setContent(localizeHtml(t.html()));
+    for (const tb of editor.querySelectorAll('table[data-tstyle]')) TB.restyle(tb);
     DZ.applyDefault(); shell.markClean?.();
     editor.focus();
     const first = editor.querySelector('p,h1');
