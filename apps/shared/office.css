@@ -34,6 +34,10 @@ body[data-theme="dark"] .recovered { background: #3A3020; border-color: #6B5528;
 body[data-theme="dark"] .recovered h3 { color: #F3C76A; }
 body[data-app="calcula"] { --accent: #0B8262; --accent-2: #086A50; --accent-soft: #DFF5EE; }
 body[data-app="impresiona"] { --accent: #C42D55; --accent-2: #A51F44; --accent-soft: #FCE6EC; }
+/* En modo oscuro el fondo suave de cada aplicación también se oscurece (si no, los menús quedaban con texto claro sobre fondo claro) */
+body[data-theme="dark"][data-app] { --accent-soft: color-mix(in srgb, var(--accent) 30%, #22242F); }
+body[data-theme="dark"] :is(.tab[aria-selected="true"], .tab.contextual, .rb.on, .rb.lg .ico, .stab.on, .fnitem.on, .thumb.on .n, .recent .ico, .thumb-sec, .sp-tabs button.on, .fx-btn:hover, .addslide:hover) { color: color-mix(in srgb, var(--accent) 45%, #FFFFFF); }
+body[data-theme="dark"] .dropdown .mi { color: var(--ink); }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }

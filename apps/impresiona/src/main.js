@@ -70,7 +70,6 @@ function renderSlide(s, mode = 'thumb', depth = 0) {
   const th = theme();
   const { w: W, h: H } = pres.size;
   const el = h('div', { class: `slide m-${mode}`, style: { width: `${W}px`, height: `${H}px`, background: s.bgImage ? `center/cover url("${s.bgImage}")` : s.bgFx ? DZ.bgCss(s.bgFx) : (s.bg || th.band || th.bg) } });
-  if (!s.bg && !s.bgImage && !s.bgFx && !s.hideMaster && th.id === 'claro') el.append(h('div', { class: 'deco', style: { background: th.accent } }));
   const isMaster = s === pres.master;
   const master = !isMaster && !s.hideMaster && pres.master ? pres.master : null;
   if (!isMaster) TZ.updateConnectors(s);
@@ -732,16 +731,50 @@ function reflect() {
   $$('.animgal .gi').forEach((g) => g.classList.toggle('on', g.dataset.a === (one?.anim?.type || 'none')));
 }
 
+// menú contextual de un objeto (como PowerPoint: tamaño, formato, recorte, cambiar imagen…)
+function objectContextItems() {
+  const l = selObjs(); const one = l.length === 1 ? l[0] : null; const img = one?.type === 'image';
+  const shapeLike = l.some((o) => ['shape', 'text', 'image'].includes(o.type));
+  return [
+    { label: 'Cortar', icon: 'cut', kbd: 'Ctrl+X', run: () => document.execCommand('cut') }, { label: 'Copiar', icon: 'copy', kbd: 'Ctrl+C', run: () => document.execCommand('copy') },
+    { label: 'Pegar', icon: 'paste', kbd: 'Ctrl+V', run: () => { if (clipboard) pasteObjects(clipboard); } }, { label: 'Duplicar', icon: 'slideDup', kbd: 'Ctrl+D', run: duplicateObjects },
+    ...(img ? ['-', { label: 'Cambiar imagen…', icon: 'changePic', run: changePicture }] : []),
+    '-', ...(l.length > 1 ? [{ label: 'Agrupar', icon: 'group', run: () => onCommand('group') }] : []), ...(one?.type === 'group' ? [{ label: 'Desagrupar', icon: 'close', run: () => onCommand('ungroup') }] : []),
+    { label: 'Traer al frente', icon: 'front', run: () => arrange('front') }, { label: 'Traer adelante', icon: 'front', kbd: 'Ctrl++', run: () => OB.zStep(1) },
+    { label: 'Enviar al fondo', icon: 'back', run: () => arrange('back') }, { label: 'Enviar atrás', icon: 'back', kbd: 'Ctrl+-', run: () => OB.zStep(-1) },
+    '-', { label: 'Hipervínculo…', icon: 'link', run: () => onCommand('objLink') }, ...(img ? [{ label: 'Guardar como imagen…', icon: 'saveAs', run: savePictureAs }] : []),
+    '-', { label: 'Nombre y texto alternativo…', icon: 'altText', run: () => onCommand('objName') },
+    ...(img ? [{ label: 'Recortar', icon: 'crop', run: () => onCommand('crop') }, { label: 'Restablecer tamaño original', icon: 'image', run: () => onCommand('origSize') }] : []),
+    { label: 'Tamaño y posición…', icon: 'layout', kbd: 'F4', run: () => onCommand('posSize') },
+    ...(img ? [{ label: 'Formato de imagen…', icon: 'picColor', run: () => onCommand('imgAdjust') }] : []),
+    ...(shapeLike ? [{ label: img ? 'Relleno y borde…' : 'Formato de forma…', icon: 'fill', run: () => onCommand('areaDlg') }, { label: 'Línea…', icon: 'line', run: () => onCommand('lineDlg') }] : []),
+    '-', { label: 'Nuevo comentario', icon: 'comment', run: () => onCommand('newComment') },
+    '-', { label: 'Eliminar', icon: 'trash', kbd: 'Supr', run: deleteSelected },
+  ];
+}
+async function changePicture() {
+  const o = selObjs()[0]; if (o?.type !== 'image') return;
+  const f = await api?.openImage(); if (!f) return;
+  const src = `data:${f.mime};base64,${btoa(Array.from(f.bytes, (c) => String.fromCharCode(c)).join(''))}`;
+  const im = new Image(); im.src = src; try { await im.decode(); } catch {}
+  commit('Cambiar imagen', () => { const x = slide().objects.find((y) => y.id === o.id); x.src = src; delete x.crop;
+    // conserva el ancho y la posición; ajusta el alto a la proporción de la nueva imagen (como PowerPoint)
+    if (im.naturalWidth && im.naturalHeight) x.h = Math.round(x.w * im.naturalHeight / im.naturalWidth); });
+}
+async function savePictureAs() {
+  const o = selObjs()[0]; const m = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(o?.src || ''); if (!m) return;
+  const ext = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/bmp': 'bmp' })[m[1]] || 'png';
+  const bytes = m[2] ? Uint8Array.from(atob(m[3]), (c) => c.charCodeAt(0)) : new TextEncoder().encode(decodeURIComponent(m[3]));
+  const r = await api.save({ bytes, ask: true, ext, filterName: t('Imagen'), suggestedName: `${o.name || t('Imagen')}.${ext}` });
+  if (r) toast(`${t('Imagen guardada')}: ${r.name}`);
+}
+
 function onStageContext(e) {
   e.preventDefault();
   const objEl = e.target.closest('.obj');
   if (objEl && !selected.has(objEl.dataset.id)) select([objEl.dataset.id]);
   const anchor = h('div', { style: { position: 'fixed', left: `${e.clientX}px`, top: `${e.clientY}px`, width: '1px', height: '1px' } }); document.body.append(anchor);
-  const items = selected.size ? [
-    { label: 'Cortar', icon: 'cut', run: () => document.execCommand('cut') }, { label: 'Copiar', icon: 'copy', run: () => document.execCommand('copy') }, { label: 'Duplicar', icon: 'slideDup', kbd: 'Ctrl+D', run: duplicateObjects },
-    '-', { label: 'Traer al frente', icon: 'front', run: () => arrange('front') }, { label: 'Enviar al fondo', icon: 'back', run: () => arrange('back') },
-    '-', { label: 'Eliminar', icon: 'trash', run: deleteSelected },
-  ] : [
+  const items = selected.size ? objectContextItems() : [
     { label: 'Pegar', icon: 'paste', run: () => { if (clipboard) pasteObjects(clipboard); } }, { label: 'Nueva diapositiva', icon: 'slideAdd', run: () => addSlide() }, { label: 'Fondo…', icon: 'background', run: () => colorPicker(anchor, (c) => commit('Fondo', () => { slide().bg = c === 'transparent' ? null : c; slide().bgImage = null; })) },
   ];
   dropdown(anchor, items); setTimeout(() => anchor.remove(), 0);
@@ -1143,6 +1176,12 @@ function previewAnimations() {
   tmr = setTimeout(step, 300);
   window.__preview = { close, groups: groups.length };
 }
+// menús por categoría (como la galería desplegada de PowerPoint): entrada, énfasis, salida y trayectorias
+function animCatMenu(cls) {
+  const l = ANIMS.filter(([k]) => k !== 'none' && (AN.classOf(k) || (/^path/.test(k) ? 'path' : '')) === cls);
+  const cur = selObjs().find((o) => o.anim)?.anim?.type;
+  return l.map(([k, lb]) => ({ label: lb.replace(/^(Énfasis|Salida|Trayectoria): /, ''), icon: cur === k ? 'check' : 'animate', run: () => { if (!selected.size) { toast('Selecciona un objeto para animarlo.'); return; } setAnim(k); } }));
+}
 function animGallery() {
   const g = h('div', { class: 'gallery animgal' });
   ANIMS.forEach(([k, l]) => { const b = h('button', { class: `gi an-k-${AN.classOf(k) || 'none'}`, 'data-a': k, html: `${icon(k === 'none' ? 'close' : 'animate', 22)}<small>${l}</small>`, style: { alignItems: 'center', minWidth: '74px' } }); b.addEventListener('click', () => { if (!selected.size) { toast('Selecciona un objeto para animarlo.'); return; } setAnim(k); }); g.append(b); });
@@ -1189,11 +1228,12 @@ const TABS = [
   { id: 'trans', label: 'Transiciones', groups: [
     { label: 'Vista previa', items: [{ cmd: 'previewTrans', label: 'Vista previa', icon: 'present', size: 'lg' }] },
     { label: 'Transición a esta diapositiva', items: [{ render: transGallery }, { cmd: 'transDirMenu', label: 'Opciones de efecto', icon: 'settings', size: 'lg', menu: () => { const tr = slide().transition || {}; const l = AN.TRANS_DIRS[tr.type]; return l ? l.map(([d, lb]) => ({ label: lb, icon: (tr.dir || l[0][0]) === d ? 'check' : null, run: () => onCommand('transDir', d) })) : [{ label: 'Esta transición no tiene opciones', run: () => {} }]; } }] },
+    { label: 'Efectos de salida', items: [{ cmd: 'transExitMenu', label: 'Salida del objeto', icon: 'animate', size: 'lg', menu: () => animCatMenu('exit') }] },
     { label: 'Intervalos', items: [{ cmd: 'transDur', label: 'Duración', icon: 'recover', size: 'lg' }, { cmd: 'applyTransAll', label: 'Aplicar a todas', icon: 'slideDup', size: 'lg' }, { stack: [{ cmd: 'advClick', label: 'Al hacer clic con el mouse', icon: 'check', showLabel: true }, { cmd: 'advAfter', label: 'Después de…', icon: 'recover', showLabel: true }] }] },
   ] },
   { id: 'anim', label: 'Animaciones', groups: [
     { label: 'Vista previa', items: [{ cmd: 'previewAnim', label: 'Vista previa', icon: 'present', size: 'lg' }] },
-    { label: 'Animación (entrada, énfasis, salida y trayectorias)', items: [{ render: animGallery }, { cmd: 'effectOptions', label: 'Opciones de efecto', icon: 'settings', size: 'lg', menu: effectOptionsMenu }] },
+    { label: 'Animación (entrada, énfasis, salida y trayectorias)', items: [{ render: animGallery }, { stack: [{ cmd: 'animEntrMenu', label: 'Efectos de entrada', icon: 'animate', showLabel: true, menu: () => animCatMenu('entr') }, { cmd: 'animEmphMenu', label: 'Efectos de énfasis', icon: 'animate', showLabel: true, menu: () => animCatMenu('emph') }, { cmd: 'animExitMenu', label: 'Efectos de salida', icon: 'animate', showLabel: true, menu: () => animCatMenu('exit') }] }, { cmd: 'animPathMenu', label: 'Trayectorias', icon: 'arrow', size: 'lg', menu: () => animCatMenu('path') }, { cmd: 'effectOptions', label: 'Opciones de efecto', icon: 'settings', size: 'lg', menu: effectOptionsMenu }] },
     { label: 'Animación avanzada', items: [{ cmd: 'animPanel', label: 'Panel de animación', icon: 'layout', size: 'lg' }, { stack: [{ cmd: 'animTrigger', label: 'Desencadenar', icon: 'link', showLabel: true, menu: triggerMenu }, { cmd: 'animPainter', label: 'Copiar animación', icon: 'brush', showLabel: true }, { cmd: 'pathDistance', label: 'Distancia de la trayectoria', icon: 'arrow', showLabel: true }] }] },
     { label: 'Intervalos', items: [{ stack: [{ cmd: 'animStartMenu', label: 'Inicio', icon: 'present', showLabel: true, menu: () => [['click', 'Al hacer clic'], ['with', 'Con la anterior'], ['after', 'Después de la anterior']].map(([v, l]) => ({ label: l, icon: selObjs().find((x) => x.anim)?.anim.start === v || (v === 'click' && !selObjs().find((x) => x.anim)?.anim.start) ? 'check' : null, run: () => onCommand('animStart', v) })) }, { cmd: 'animDur', label: 'Duración y retraso…', icon: 'recover', showLabel: true }] }, { stack: [{ cmd: 'animEarlier', label: 'Mover antes', icon: 'olUp', showLabel: true }, { cmd: 'animLater', label: 'Mover después', icon: 'olDown', showLabel: true }] }] },
   ] },
@@ -1203,6 +1243,12 @@ const TABS = [
     { label: 'Configuración', items: [{ cmd: 'showSettings', label: 'Configurar la presentación', icon: 'pageSetup', size: 'lg' }, { cmd: 'customShows', label: 'Presentación personalizada', icon: 'columns', size: 'lg' }] },
     { label: 'Configurar', items: [{ cmd: 'rehearse', label: 'Ensayar intervalos', icon: 'recover', size: 'lg' }, { stack: [{ cmd: 'useTimings', label: 'Usar intervalos', icon: 'check', showLabel: true }, { cmd: 'clearTimings', label: 'Borrar intervalos', icon: 'trash', showLabel: true }] }] },
     { label: 'Exportar', items: [{ cmd: 'exportImages', label: 'Imágenes PNG', icon: 'image', size: 'lg' }, { cmd: 'exportHtml', label: 'Página web', icon: 'link', size: 'lg' }, { cmd: 'exportVideo', label: 'Video', icon: 'present', size: 'lg' }] },
+  ] },
+  { id: 'record', label: 'Grabar', groups: [
+    { label: 'Grabar', items: [{ cmd: 'recordShow', label: 'Grabar presentación', icon: 'present', size: 'lg' }, { cmd: 'rehearse', label: 'Ensayar intervalos', icon: 'recover', size: 'lg' }] },
+    { label: 'Insertar contenido', items: [{ cmd: 'insertCamera', label: 'Cámara en vivo', icon: 'image', size: 'lg' }, { cmd: 'insertAudio', label: 'Audio', icon: 'readAloud', size: 'lg' }, { cmd: 'insertVideo', label: 'Video', icon: 'present', size: 'lg' }] },
+    { label: 'Narración e intervalos', items: [{ stack: [{ cmd: 'useNarration', label: 'Reproducir narración', icon: 'check', showLabel: true }, { cmd: 'clearNarration', label: 'Borrar narración', icon: 'trash', showLabel: true }] }, { stack: [{ cmd: 'useTimings', label: 'Usar intervalos', icon: 'check', showLabel: true }, { cmd: 'clearTimings', label: 'Borrar intervalos', icon: 'trash', showLabel: true }] }] },
+    { label: 'Guardar', items: [{ cmd: 'exportVideo', label: 'Exportar a video', icon: 'saveAs', size: 'lg' }] },
   ] },
   { id: 'review', label: 'Revisar', groups: [
     { label: 'Revisión', items: [{ cmd: 'spell', label: 'Ortografía', icon: 'spell', size: 'lg', kbd: 'F7' }, { cmd: 'thesaurus', label: 'Sinónimos', icon: 'thesaurus', size: 'lg', kbd: 'Mayús+F7' }] },

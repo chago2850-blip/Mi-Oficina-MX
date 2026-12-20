@@ -234,3 +234,14 @@ body.printing #printRoot .ppage { margin: 0; }
 .x3-fside { display: flex; flex-direction: column; gap: 6px; }
 .x3-fpos { text-align: center; color: #555; font-size: 12px; margin-bottom: 4px; }
 .x3-views { width: 100%; min-height: 150px; }
+
+/* Modo oscuro para los paneles de 0.22 (Análisis rápido, revisión, iconos, escala de tiempo…) */
+body[data-theme="dark"] :is(.x2-icon, .th-list .th-w, .x3-issue, .x3-cm, .x3-qa, .x3-rec, .x3-spell .rv-ctx, .x3-timeline, .x3-spgrid .rv-list) { background: var(--surface); border-color: var(--line-2); color: var(--ink); }
+body[data-theme="dark"] :is(.x2-icon:hover, .x2-icon.on, .x3-qbtn:hover, .x3-qbtn:focus-visible, .x3-rec.on, .x3-spgrid .rv-sug.on) { background: var(--accent-soft); color: var(--ink); }
+body[data-theme="dark"] :is(.x3-qtabs button.on, .x3-tllevel) { color: color-mix(in srgb, var(--accent) 45%, #FFFFFF); }
+body[data-theme="dark"] :is(.x3-qtabs, .x3-timeline .sl-head, .x3-reply) { border-color: var(--line); }
+body[data-theme="dark"] .x3-timeline .sl-head b { color: var(--ink); }
+body[data-theme="dark"] .x3-timeline .sl-head button { color: var(--ink-2); }
+body[data-theme="dark"] .x3-tlp:not(.on) { background: var(--chrome-2); border-color: var(--line-2); color: var(--ink-2); }
+body[data-theme="dark"] .x2-layout { background: var(--canvas); }
+body[data-theme="dark"] .x1-evalnext { color: #1D2030; }
