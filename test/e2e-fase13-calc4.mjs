@@ -86,7 +86,7 @@ try {
   await set(w, rows.flatMap((row, r) => row.map((v, c) => [r, c, v])));
   // 1) insertar con el cuadro de propiedades: columnas y líneas, eje secundario, títulos, leyenda, etiquetas y tendencia
   await selR(w, 0, 0, 6, 3); await startDialog(w, 'insertChart'); await w.waitForSelector('.modal [name="color2"]', { state: 'attached' });
-  await setDialog(w, { type: 'combo', title: 'Ventas 2026', subtitle: 'Primer semestre', xTitle: 'Mes', yTitle: 'Pesos', y2Title: 'Margen', legend: 'top', labels: 'value', line0: false, line1: true, line2: true, sec2: true, color0: '#1f77b4', trend: 'linear', trendSeries: '0', showEq: true, showR2: true });
+  await setDialog(w, { type: 'combo', fx3d: false, title: 'Ventas 2026', subtitle: 'Primer semestre', xTitle: 'Mes', yTitle: 'Pesos', y2Title: 'Margen', legend: 'top', labels: 'value', line0: false, line1: true, line2: true, sec2: true, color0: '#1f77b4', trend: 'linear', trendSeries: '0', showEq: true, showR2: true });
   let ch = await chart(w);
   assert.deepEqual([ch.type, ch.title, ch.subtitle, ch.legend, ch.labels, ch.lineSeries, ch.secondary, ch.trend.kind, ch.colors[0]], ['combo', 'Ventas 2026', 'Primer semestre', 'top', 'value', [1, 2], [2], 'linear', '#1f77b4']);
   let o = await opt(w);
@@ -113,7 +113,7 @@ try {
   for (const e of ['xlsx', 'ods']) await w.evaluate((x) => window.__shell.saveAsFormat(x, x), e);
   const c1 = await zipText(path.join(out, 'graf.xlsx'), 'xl/charts/chart1.xml');
   assert.match(c1, /<c:barChart><c:barDir val="col"\/>/); assert.match(c1, /<c:lineChart>/); assert.match(c1, /<c:f>Hoja1!\$B\$2:\$B\$7<\/c:f>|<c:f>[^<]*!\$B\$2:\$B\$7<\/c:f>/); assert.match(c1, /<c:trendlineType val="linear"\/>/); assert.match(c1, /<c:axPos val="r"\/>/); assert.match(c1, /Ventas 2026/);
-  assert.match(await zipText(path.join(out, 'graf.xlsx'), 'xl/charts/chart2.xml'), /<c:pieChart>/);
+  assert.match(await zipText(path.join(out, 'graf.xlsx'), 'xl/charts/chart2.xml'), /<c:pie3DChart>/);
   const oc = await zipText(path.join(out, 'graf.ods'), 'Object 1/content.xml');
   assert.match(oc, /chart:class="chart:bar"/); assert.match(oc, /chart:class="chart:line"/); assert.match(oc, /chart:attached-axis="secondary-y"/); assert.match(oc, /<chart:regression-curve/);
   assert.match(await zipText(path.join(out, 'graf.ods'), 'content.xml'), /<table:shapes><draw:frame[^>]*><draw:object xlink:href="\.\/Object 1"/);

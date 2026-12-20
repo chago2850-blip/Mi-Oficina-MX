@@ -525,7 +525,7 @@ try {
         const d = await z.file('word/document.xml').async('string');
         assert.match(d, /<c:chart [^>]*r:id="rIdEscChart0"\/>/); assert.ok(!/EscChart0"/.test(d.replace(/rIdEscChart0/g, '')), 'sin nombre provisional');
         const cx = await z.file('word/charts/chart1.xml').async('string');
-        for (const re of [/<c:barChart><c:barDir val="col"\/>/, /<c:v>Norte<\/c:v>/, /<c:v>20<\/c:v>/, /Ventas por región/, /<c:externalData r:id="rId1">/]) assert.match(cx, re);
+        for (const re of [/<c:bar3DChart><c:barDir val="col"\/>/, /<c:v>Norte<\/c:v>/, /<c:v>20<\/c:v>/, /Ventas por región/, /<c:externalData r:id="rId1">/]) assert.match(cx, re);
         assert.match(await z.file('[Content_Types].xml').async('string'), /drawingml\.chart\+xml/);
         assert.ok(z.file('word/embeddings/Hoja_de_datos1.xlsx'), 'libro incrustado');
         const xz = await JSZip.loadAsync(await z.file('word/embeddings/Hoja_de_datos1.xlsx').async('uint8array'));
