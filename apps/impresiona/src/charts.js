@@ -1,5 +1,6 @@
 // Gráficos para Impresiona: se dibujan como SVG estático (ECharts en modo servidor). GPL-3.0
 import * as echarts from 'echarts/dist/echarts.esm.min.mjs';
+import { apply3d, CAN_3D } from '../../shared/chart3d.js';
 
 export const CHART_TYPES = [['column', 'Columnas'], ['stackedColumn', 'Columnas apiladas'], ['percentColumn', 'Columnas 100 % apiladas'], ['bar', 'Barras'], ['stackedBar', 'Barras apiladas'], ['line', 'Líneas'], ['lineMarkers', 'Líneas con marcadores'], ['area', 'Área'], ['stackedArea', 'Área apilada'], ['pie', 'Circular'], ['doughnut', 'Anillo'], ['scatter', 'Dispersión'], ['radar', 'Radial']];
 // familia de cada tipo: barras/columnas, líneas, área (y si se apilan)
@@ -20,7 +21,7 @@ export function chartDataText(d) {
 
 const cache = new Map();
 export function chartSvg(o, theme, w = o.w, h = o.h) {
-  const key = JSON.stringify([o.chartType, o.title, o.data, o.labels, o.legend, theme.id, theme.accent, theme.accent2, Math.round(w), Math.round(h)]);
+  const key = JSON.stringify([o.fx3d, o.chartType, o.title, o.data, o.labels, o.legend, theme.id, theme.accent, theme.accent2, Math.round(w), Math.round(h)]);
   if (cache.has(key)) return cache.get(key);
   const d = o.data || { cats: [], series: [] };
   const palette = theme.palette || [theme.accent, theme.accent2, '#F08A24', '#1F8FD6', '#2FB4A8', '#8E6CD9', '#E0B000', '#DC3A63'];
@@ -43,6 +44,8 @@ export function chartSvg(o, theme, w = o.w, h = o.h) {
     const cat = { type: 'category', data: d.cats, ...axis }, val = { type: 'value', ...axis, ...(pct ? { max: 100, axisLabel: { ...axis.axisLabel, formatter: '{value} %' } } : {}) };
     opt = { ...base, xAxis: horiz ? val : cat, yAxis: horiz ? cat : val, series: d.series.map((s) => ({ type: fam === 'bar' ? 'bar' : 'line', name: s.name, data: pct ? s.values.map((v, i) => Math.round(((v || 0) / tot[i]) * 1000) / 10) : s.values, stack: grp ? 'total' : undefined, barMaxWidth: 56, smooth: false, symbolSize: 7, showSymbol: fam === 'line' ? (marks || o.chartType === 'line') : false, areaStyle: fam === 'area' ? { opacity: grp ? 0.85 : 0.3 } : undefined, label: o.labels ? { show: true, color: txt, position: grp ? 'inside' : 'top', fontSize: 12 } : undefined })) };
   }
+  // efecto 3D (activado salvo que el gráfico diga lo contrario)
+  if (o.fx3d !== false && CAN_3D.includes(o.chartType)) opt = apply3d(opt);
   const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: Math.max(80, Math.round(w)), height: Math.max(60, Math.round(h)) });
   chart.setOption(opt);
   const svg = chart.renderToSVGString();

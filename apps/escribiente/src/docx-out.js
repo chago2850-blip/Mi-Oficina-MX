@@ -7,7 +7,7 @@ import {
   Table, TableRow, TableCell, WidthType, ShadingType, PageBreak, Header, Footer, PageNumber,
   LevelFormat, PageOrientation, BorderStyle, TabStopType, LineRuleType, VerticalMergeType, VerticalAlignTable, TableLayoutType, AlignmentType as AT,
   CommentRangeStart, CommentRangeEnd, CommentReference, InsertedTextRun, DeletedTextRun, FootnoteReferenceRun, SectionType, Tab,
-  SimpleField, Bookmark, ColumnBreak,
+  SimpleField, Bookmark, ColumnBreak, TextDirection,
   HorizontalPositionRelativeFrom, VerticalPositionRelativeFrom, HorizontalPositionAlign, TextWrappingType, TextWrappingSide,
   Math as OMath, MathRun, MathFraction, MathSuperScript, MathSubScript, MathSubSuperScript, MathRadical, MathSum, MathIntegral,
 } from 'docx';
@@ -290,7 +290,9 @@ class Builder {
     if (ds.keeplines) p.keepLines = true;
     if (ds.pbb) p.pageBreakBefore = true;
     if (ds.widow === '0') p.widowControl = false;
-    const border = {};
+    // una celda con texto directo: sus bordes y su sombreado ya son de la celda, no del párrafo
+    if (el.tagName === 'TD' || el.tagName === 'TH') return p;
+const border = {};
     for (const s of ['top', 'right', 'bottom', 'left']) {
       const S = s[0].toUpperCase() + s.slice(1);
       const b = cssBorder(st[`border${S}Style`], st[`border${S}Width`], st[`border${S}Color`], lenPx(st[`padding${S}`]));
@@ -312,7 +314,7 @@ class Builder {
     if (tag === 'P' && el.classList.contains('subtitle')) props.style = 'Subtitle';
     if (tag === 'BLOCKQUOTE') props.style = 'Quote';
     // la letra del propio párrafo (fuente, tamaño, color…) pasa a cada fragmento de texto
-    const base = fmtFromStyle(el.style, el.classList?.contains('subtitle') ? { color: '6B6F80', size: 14 } : {});
+    const base = fmtFromStyle(el.style, el.classList?.contains('subtitle') ? { color: '6B6F80', size: 14 } : { ...(this._cellBase || {}) });
     delete base.shade;
     const children = await this.runs(el, base);
     return new Paragraph({ ...props, children });
@@ -387,7 +389,8 @@ class Builder {
       const bg = hex(cs.backgroundColor);
       const va = cs.verticalAlign === 'middle' ? VerticalAlignTable.CENTER : cs.verticalAlign === 'bottom' ? VerticalAlignTable.BOTTOM : undefined;
       const pad = (k) => Math.round(lenPx(cs[`padding${k}`]) * PX_TWIP);
-      return { borders, shading: bg ? { type: ShadingType.CLEAR, color: 'auto', fill: bg } : undefined, verticalAlign: va, margins: { top: pad('Top'), bottom: pad('Bottom'), left: pad('Left'), right: pad('Right') } };
+      const tdir = td.dataset?.tdir === 'btLr' ? TextDirection.BOTTOM_TO_TOP_LEFT_TO_RIGHT : td.dataset?.tdir === 'tbRl' ? TextDirection.TOP_TO_BOTTOM_RIGHT_TO_LEFT : undefined;
+      return { borders, shading: bg ? { type: ShadingType.CLEAR, color: 'auto', fill: bg } : undefined, verticalAlign: va, textDirection: tdir, margins: { top: pad('Top'), bottom: pad('Bottom'), left: pad('Left'), right: pad('Right') } };
     };
     const rows = [];
     for (let ri = 0; ri < trs.length; ri++) {
@@ -406,8 +409,14 @@ class Builder {
         const kids = [];
         const blocks = [...td.children].filter((c) => /^(P|H[1-6]|DIV|UL|OL|BLOCKQUOTE|TABLE)$/.test(c.tagName));
         const wPx = widths.slice(ci, ci + cs).reduce((a, b) => a + b, 0);
+        // negrita y color que pone el estilo de tabla en la celda
+        const cellBase = {}; const tdw = td.style.fontWeight;
+        if (tdw === 'bold' || Number(tdw) >= 600) cellBase.bold = true; else if (tdw === 'normal' || tdw === '400') cellBase.bold = false; else if (td.tagName === 'TH') cellBase.bold = true;
+        if (td.style.color) cellBase.color = hex(td.style.color);
+        const prevBase = this._cellBase; this._cellBase = cellBase;
         if (blocks.length) { for (const b of blocks) kids.push(...(await this.block(b, wPx))); }
-        else kids.push(new Paragraph({ ...this.paraProps(td), children: await this.runs(td, td.tagName === 'TH' ? { bold: true } : {}) }));
+        else kids.push(new Paragraph({ ...this.paraProps(td), children: await this.runs(td, { ...cellBase }) }));
+        this._cellBase = prevBase;
         if (!kids.length || kids[kids.length - 1] instanceof Table) kids.push(new Paragraph({}));
         cells.push(new TableCell({
           children: kids,
@@ -431,6 +440,7 @@ class Builder {
       alignment: center ? AT.CENTER : right ? AT.RIGHT : undefined,
       indent: !center && !right && lenPx(ts.marginLeft) ? { size: Math.round(lenPx(ts.marginLeft) * PX_TWIP), type: WidthType.DXA } : undefined,
       borders: { top: none, bottom: none, left: none, right: none, insideHorizontal: none, insideVertical: none },
+      cellSpacing: ts.borderCollapse === 'separate' && lenPx(ts.borderSpacing) ? { value: Math.round(lenPx(ts.borderSpacing) * PX_TWIP / 2), type: 'dxa' } : undefined,
     });
   }
 

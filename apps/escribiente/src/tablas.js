@@ -9,7 +9,7 @@ let C = null; // { editor, shell, currentBlock, restoreSelection, saveSelection,
 export function init(ctx) { C = ctx; bind(); }
 const PX_CM = 2.54 / 96;
 const r2 = (n) => Math.round(n * 100) / 100;
-const dirty = () => { C.shell.markDirty(); C.schedulePaginate(); };
+export const dirty = () => { C.shell.markDirty(); C.schedulePaginate(); };
 const toHex = (c) => { if (!c) return ''; if (c.startsWith('#')) return c.slice(0, 7); const m = /rgba?\(([^)]+)\)/.exec(c); if (!m) return ''; const [r, g, b, a] = m[1].split(',').map((x) => parseFloat(x)); if (a === 0) return ''; return `#${[r, g, b].map((n) => Math.round(n).toString(16).padStart(2, '0')).join('')}`; };
 
 // ------------------------------------------------------------------ cuadrícula (cuenta colspan y rowspan)
@@ -31,14 +31,14 @@ export function grid(table) {
   const cols = Math.max(0, ...m.map((r) => r.length));
   return { rows, m, cells, cols, at: (td) => cells.find((x) => x.td === td) };
 }
-const mkCell = (tag = 'td', like) => { const c = document.createElement(tag); c.innerHTML = '<br>'; if (like) { const st = like.getAttribute('style'); if (st) c.setAttribute('style', st); } return c; };
+export const mkCell = (tag = 'td', like) => { const c = document.createElement(tag); c.innerHTML = '<br>'; if (like) { const st = like.getAttribute('style'); if (st) c.setAttribute('style', st); } return c; };
 // inserta la celda en la fila tr en la posición de columna c de la cuadrícula
 function placeCell(G, tr, ri, c, cell) {
   const after = [...tr.children].find((td) => { const x = G.at(td); return x && x.r === ri && x.c > c; });
   tr.insertBefore(cell, after || null);
 }
-const curCell = () => { const b = C.currentBlock(); return b?.closest?.('td,th') || null; };
-const tableOfSel = () => (selCells()[0] || curCell())?.closest('table') || null;
+export const curCell = () => { const b = C.currentBlock(); return b?.closest?.('td,th') || null; };
+export const tableOfSel = () => (selCells()[0] || curCell())?.closest('table') || null;
 
 // ------------------------------------------------------------------ selección de celdas (arrastrar, Mayús+clic)
 let anchor = null;
@@ -102,7 +102,7 @@ function edgeAt(e) {
   return null;
 }
 function hoverBorder(e) { if (e.buttons) return; C.editor.classList.toggle('col-resize', !!edgeAt(e)); }
-function ensureCols(table) {
+export function ensureCols(table) {
   const G = grid(table);
   let cg = table.querySelector(':scope > colgroup');
   const tw = table.getBoundingClientRect().width || 600;
@@ -288,7 +288,7 @@ export function splitTable() {
   const p = document.createElement('p'); p.innerHTML = '<br>';
   table.after(p, nt); placeCaret(p); dirty();
 }
-function placeCaret(el) { const r = document.createRange(); r.selectNodeContents(el); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); C.saveSelection(); }
+export function placeCaret(el) { const r = document.createRange(); r.selectNodeContents(el); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); C.saveSelection(); }
 
 // ------------------------------------------------------------------ tamaño
 export function distributeCols() {
@@ -338,7 +338,8 @@ export function applyBorders(preset, { style = 'solid', width = 0.75, color = '#
 }
 export function shadeCells(color) { const cells = selCells().length ? selCells() : [curCell()].filter(Boolean); cells.forEach((c) => { c.style.backgroundColor = color === 'transparent' || !color ? '' : color; }); dirty(); }
 
-// ------------------------------------------------------------------ estilos de tabla (autoformato)
+// ------------------------------------------------------------------ estilos de tabla (como la galería de Word)
+// Estilos anteriores (siguen funcionando en documentos guardados con ellos)
 export const TABLE_STYLES = {
   default: { label: 'Predeterminado', border: '#9A9EAD', head: '#EEECFB' },
   grid: { label: 'Rejilla', border: '#000000' },
@@ -350,26 +351,102 @@ export const TABLE_STYLES = {
   elegant: { label: 'Elegante', rules: true, headBold: true },
   bands: { label: 'Filas alternas', border: null, band: '#EEF1F8', headBold: true, headLine: '#4F5D85' },
 };
+// Colores de énfasis (los del tema de Office) y familias de estilos de la galería
+export const ACCENTS = [['negro', 'Negro', '#404040'], ['azul', 'Azul', '#4472C4'], ['naranja', 'Naranja', '#ED7D31'], ['gris', 'Gris', '#A5A5A5'], ['dorado', 'Dorado', '#FFC000'], ['azulclaro', 'Azul claro', '#5B9BD5'], ['verde', 'Verde', '#70AD47'], ['turquesa', 'Verde azulado', '#2E9A8C']];
+const PLAIN = [['tgrid', 'Tabla con cuadrícula'], ['tgridlight', 'Tabla con cuadrícula clara'], ['plain1', 'Tabla normal 1'], ['plain2', 'Tabla normal 2'], ['plain3', 'Tabla normal 3'], ['plain', 'Tabla normal']];
+const FAMS = [['grid1', 'Tabla de cuadrícula 1 clara'], ['grid4', 'Tabla de cuadrícula 4'], ['grid5', 'Tabla de cuadrícula 5 oscura'], ['list3', 'Tabla de lista 3'], ['list4', 'Tabla de lista 4'], ['list6', 'Tabla de lista 6 con colores']];
+export const STYLE_GROUPS = [
+  { label: 'Tablas normales', items: PLAIN.map(([k, l]) => ({ key: k, label: l })) },
+  { label: 'Tablas de cuadrícula', items: FAMS.filter(([f]) => f.startsWith('grid')).flatMap(([f, l]) => ACCENTS.map(([c, cl]) => ({ key: `${f}-${c}`, label: `${l} - ${cl}` }))) },
+  { label: 'Tablas de lista', items: FAMS.filter(([f]) => f.startsWith('list')).flatMap(([f, l]) => ACCENTS.map(([c, cl]) => ({ key: `${f}-${c}`, label: `${l} - ${cl}` }))) },
+];
+export const styleLabel = (key) => STYLE_GROUPS.flatMap((g) => g.items).find((x) => x.key === key)?.label || TABLE_STYLES[key]?.label || '';
+const mix = (hex, f) => { const n = parseInt(hex.slice(1), 16); const c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(v + (255 - v) * f)); return `#${c.map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`; };
+const shade = (hex, f) => { const n = parseInt(hex.slice(1), 16); const c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(v * (1 - f))); return `#${c.map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`; };
+const L = (w, c, s = 'solid') => `${w}pt ${s} ${c}`; const NONE = '0px none transparent';
+// opciones de estilo (casillas de la pestaña Diseño de tabla)
+export const OPT_KEYS = ['header', 'total', 'banded', 'firstCol', 'lastCol', 'bandedCols'];
+const OPT_DEF = { header: true, total: false, banded: true, firstCol: true, lastCol: false, bandedCols: false };
+export function tableOpts(table) {
+  if (!table?.dataset.topts && table?.dataset.topts !== '') return { ...OPT_DEF };
+  const on = new Set(table.dataset.topts.split(',').filter(Boolean)); return Object.fromEntries(OPT_KEYS.map((k) => [k, on.has(k)]));
+}
+export function setTableOpt(key, on, table = tableOfSel()) {
+  if (!table || !OPT_KEYS.includes(key)) return;
+  const o = table.dataset.tstyle ? tableOpts(table) : { ...Object.fromEntries(OPT_KEYS.map((k) => [k, false])), header: [...(rowsOf(table)[0]?.children || [])].every((c) => c.tagName === 'TH') };
+  o[key] = on ?? !o[key];
+  table.dataset.topts = OPT_KEYS.filter((k) => o[k]).join(',');
+  if (key === 'total') { const last = rowsOf(table).at(-1); if (last) { if (o.total) last.dataset.total = '1'; else delete last.dataset.total; } }
+  if (!table.dataset.tstyle) table.dataset.tstyle = 'default';
+  restyle(table); dirty();
+}
+// aspecto de una celda: bordes, fondo, color de letra y negrita
+// x = { r, c, rs, cs }, n = { rows, cols }
+export function look(key, o, x, n) {
+  const last = x.r + x.rs === n.rows; const lastC = x.c + x.cs === n.cols;
+  const head = o.header && x.r === 0; const tot = o.total && last && !head;
+  const br = x.r - (o.header ? 1 : 0); const bc = x.c - (o.firstCol ? 1 : 0);
+  const bandR = o.banded && !head && !tot && br >= 0 && br % 2 === 0; const bandC = o.bandedCols && !head && !tot && bc >= 0 && bc % 2 === 0;
+  const fc = o.firstCol && x.c === 0 && !head; const lc = o.lastCol && lastC && !head;
+  const out = { top: NONE, bottom: NONE, left: NONE, right: NONE, bg: 'transparent', ink: '', bold: false };
+  const all = (v) => { out.top = out.bottom = out.left = out.right = v; };
+  const S = TABLE_STYLES[key];
+  if (S) { // estilos anteriores
+    all(S.border ? L(0.75, S.border) : NONE);
+    if (S.rules) { out.left = out.right = NONE; out.top = x.r === 0 ? L(1.5, '#000000') : x.r === 1 && o.header ? L(0.75, '#000000') : NONE; out.bottom = last ? L(1.5, '#000000') : NONE; }
+    if (S.headLine && head) out.bottom = L(1.5, S.headLine);
+    const band = o.banded && !head && !tot && S.band && (x.r - (o.header ? 1 : 0)) % 2 === 1;
+    out.bg = head && S.head ? S.head : band ? S.band : (o.bandedCols && S.band && !head && bc % 2 === 1 ? S.band : 'transparent');
+    out.ink = head && S.headInk ? S.headInk : '';
+    out.bold = (head && !!(S.head || S.headBold)) || fc || lc || tot;
+    if (tot) out.top = L(1.5, S.head || S.border || '#000000', 'double');
+    return out;
+  }
+  const [fam, col] = String(key).split('-'); const a = ACCENTS.find((c) => c[0] === col)?.[2] || '#404040';
+  switch (fam) {
+    case 'plain': break;
+    case 'tgrid': all(L(0.5, '#000000')); break;
+    case 'tgridlight': all(L(0.5, '#BFBFBF')); break;
+    case 'plain1': all(L(0.5, '#BFBFBF')); if (bandR || bandC) out.bg = '#F2F2F2'; out.bold = head || fc || lc || tot; if (tot) out.top = L(1.5, '#BFBFBF', 'double'); break;
+    case 'plain2': out.top = out.bottom = L(0.5, '#7F7F7F'); if (bandR || bandC) out.bg = '#F2F2F2'; out.bold = head || fc || lc || tot; if (tot) out.top = L(1.5, '#7F7F7F', 'double'); break;
+    case 'plain3': if (head) out.bottom = L(0.5, '#7F7F7F'); if (fc) out.right = L(0.5, '#7F7F7F'); if (bandR || bandC) out.bg = '#F2F2F2'; out.bold = head || fc || lc || tot; if (tot) out.top = L(0.5, '#7F7F7F'); break;
+    case 'grid1': all(L(0.5, mix(a, 0.6))); if (head) out.bottom = L(1.5, mix(a, 0.4)); out.bold = head || fc || lc || tot; if (tot) out.top = L(1.5, mix(a, 0.4), 'double'); break;
+    case 'grid4': all(L(0.5, mix(a, 0.4))); if (bandR || bandC) out.bg = mix(a, 0.8); if (head) { out.bg = a; out.ink = '#FFFFFF'; out.top = out.left = out.right = out.bottom = L(0.5, a); } out.bold = head || fc || lc || tot; if (tot) out.top = L(1.5, a, 'double'); break;
+    case 'grid5': all(L(0.5, '#FFFFFF')); out.bg = bandR || bandC ? mix(a, 0.6) : mix(a, 0.8); if (head || fc || lc || tot) { out.bg = a; out.ink = '#FFFFFF'; out.bold = true; } break;
+    case 'list3': if (x.r === 0) out.top = L(0.5, a); if (last) out.bottom = L(0.5, a); if (x.c === 0) out.left = L(0.5, a); if (lastC) out.right = L(0.5, a); if (bandR) { out.top = L(0.5, a); out.bottom = L(0.5, a); } if (bandC) { out.left = L(0.5, a); out.right = L(0.5, a); } if (head) { out.bg = a; out.ink = '#FFFFFF'; } out.bold = head || fc || lc || tot; if (tot) out.top = L(1.5, a, 'double'); break;
+    case 'list4': out.top = out.bottom = L(0.5, mix(a, 0.4)); if (x.c === 0) out.left = L(0.5, mix(a, 0.4)); if (lastC) out.right = L(0.5, mix(a, 0.4)); if (bandR || bandC) out.bg = mix(a, 0.8); if (head) { out.bg = a; out.ink = '#FFFFFF'; out.top = out.bottom = L(0.5, a); if (x.c === 0) out.left = L(0.5, a); if (lastC) out.right = L(0.5, a); } out.bold = head || fc || lc || tot; if (tot) out.top = L(1.5, a, 'double'); break;
+    case 'list6': out.ink = shade(a, 0.25); if (x.r === 0) out.top = L(0.5, a); if (head) out.bottom = L(0.5, a); if (last) out.bottom = L(0.5, a); if (bandR || bandC) out.bg = mix(a, 0.8); out.bold = head || fc || lc || tot; if (tot) out.top = L(0.5, a); break;
+    default: all(L(0.5, '#000000'));
+  }
+  return out;
+}
+export const isKnownStyle = (key) => !!TABLE_STYLES[key] || STYLE_GROUPS.some((g) => g.items.some((x) => x.key === key));
 export function applyTableStyle(key, table = tableOfSel()) {
-  const S = TABLE_STYLES[key]; if (!S || !table) return;
+  if (!table || !isKnownStyle(key)) return;
   table.dataset.tstyle = key; restyle(table); dirty();
 }
-// vuelve a aplicar el estilo de tabla (después de añadir filas o columnas)
-function restyle(table) {
-  const S = TABLE_STYLES[table.dataset.tstyle]; if (!S) return;
-  const G = grid(table); const n = G.rows.length; const hasHead = G.rows[0] && [...G.rows[0].children].every((c) => c.tagName === 'TH') || !!S.head || S.headBold;
+// quita el estilo: queda como Tabla normal, sin bordes ni sombreado
+export function clearTableStyle(table = tableOfSel()) { if (!table) return; applyTableStyle('plain', table); }
+// vuelve a aplicar el estilo de tabla (después de añadir filas o columnas o de cambiar una opción)
+export function restyle(table) {
+  const key = table.dataset.tstyle; if (!key || !isKnownStyle(key)) return;
+  const o = tableOpts(table); const G = grid(table); const n = { rows: G.rows.length, cols: G.cols };
   for (const x of G.cells) {
-    const st = x.td.style; const head = hasHead && x.r === 0;
-    const b = S.border ? `0.75pt solid ${S.border}` : '0px none transparent';
-    ['top', 'bottom', 'left', 'right'].forEach((s) => st.setProperty(`border-${s}`, b));
-    if (S.rules) { ['left', 'right'].forEach((s) => st.setProperty(`border-${s}`, '0px none transparent')); st.borderTop = x.r === 0 ? '1.5pt solid #000000' : x.r === 1 ? '0.75pt solid #000000' : '0px none transparent'; st.borderBottom = x.r + x.rs === n ? '1.5pt solid #000000' : '0px none transparent'; }
-    if (S.headLine && head) st.borderBottom = `1.5pt solid ${S.headLine}`;
-    st.backgroundColor = head && S.head ? S.head : !head && S.band && (x.r - (hasHead ? 1 : 0)) % 2 === 1 ? S.band : (head || key0(S)) ? 'transparent' : '';
-    st.color = head && S.headInk ? S.headInk : '';
-    st.fontWeight = head && (S.head || S.headBold) ? 'bold' : '';
+    const L2 = look(key, o, x, n); const st = x.td.style;
+    st.borderTop = L2.top; st.borderBottom = L2.bottom; st.borderLeft = L2.left; st.borderRight = L2.right;
+    st.backgroundColor = L2.bg; st.color = L2.ink; st.fontWeight = L2.bold ? 'bold' : 'normal';
   }
 }
-const key0 = (S) => !S.head; // sin color de encabezado: el encabezado queda transparente
+// miniatura de un estilo (5 × 5) con las opciones actuales
+export function styleThumb(key, o = OPT_DEF) {
+  const n = { rows: 5, cols: 5 }; let html = '';
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
+    const x = look(key, o, { r, c, rs: 1, cs: 1 }, n);
+    const b = (v) => (v === NONE ? '0.5px solid transparent' : v.replace(/^([\d.]+)pt (\w+)/, (_, w, s) => `${Math.max(1, Math.round(Number(w) * 0.9))}px ${s === 'double' ? 'double' : 'solid'}`).replace(/^(\d)px double/, (m, w) => (Number(w) < 3 ? '1px solid' : m)));
+    html += `<i style="background:${x.bg === 'transparent' ? '#fff' : x.bg};border-top:${b(x.top)};border-bottom:${b(x.bottom)};border-left:${b(x.left)};border-right:${b(x.right)}"><s style="background:${x.ink || (x.bold ? '#333' : '#8a8a8a')};${x.bold ? 'height:2px' : ''}"></s></i>`;
+  }
+  return `<span class="tthumb">${html}</span>`;
+}
 export const tableStyleMenu = () => Object.entries(TABLE_STYLES).map(([k, S]) => ({ label: S.label, run: () => applyTableStyle(k) }));
 
 // ------------------------------------------------------------------ cuadro Propiedades de tabla

@@ -689,9 +689,11 @@ export async function readDocx(bytes) {
         const va = av(kid(tcp, 'vAlign'), 'val'); if (va) css.push(`vertical-align:${va === 'center' ? 'middle' : va === 'bottom' ? 'bottom' : 'top'}`);
         const cm = kid(tcp, 'tcMar'); const cmar = { ...mar }; if (cm) for (const m of cm.children) cmar[m.localName === 'start' ? 'left' : m.localName === 'end' ? 'right' : m.localName] = num(av(m, 'w'));
         css.push(`padding:${Math.round(cmar.top * TWIP_PX)}px ${Math.round(cmar.right * TWIP_PX)}px ${Math.round(cmar.bottom * TWIP_PX)}px ${Math.round(cmar.left * TWIP_PX)}px`);
+        const tdir = av(kid(tcp, 'textDirection'), 'val'); const dirAttr = tdir === 'btLr' || tdir === 'tbRl' || tdir === 'tbRlV' ? ` data-tdir="${tdir === 'btLr' ? 'btLr' : 'tbRl'}"` : '';
+        if (dirAttr) css.push('writing-mode:vertical-rl');
         const tag = isHeader ? 'th' : 'td';
         const inner = await blocks(c.tc, relMap, b);
-        html += `<${tag}${c.span > 1 ? ` colspan="${c.span}"` : ''}${c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : ''} style="${css.join(';')}">${inner || '<p><br></p>'}</${tag}>`;
+        html += `<${tag}${dirAttr}${c.span > 1 ? ` colspan="${c.span}"` : ''}${c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : ''} style="${css.join(';')}">${inner || '<p><br></p>'}</${tag}>`;
       }
       html += '</tr>';
     }

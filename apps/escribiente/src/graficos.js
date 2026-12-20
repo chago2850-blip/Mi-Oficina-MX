@@ -23,7 +23,7 @@ export const modelOf = (img) => { try { return JSON.parse(img.dataset.chart); } 
 
 // SVG del gráfico al tamaño dado
 export function svgOf(m, w = W0, hh = H0) {
-  return chartSvg({ chartType: m.type, title: m.title, data: { cats: m.cats, series: m.series } }, THEME, w, hh);
+  return chartSvg({ chartType: m.type, title: m.title, fx3d: m.fx3d, data: { cats: m.cats, series: m.series } }, THEME, w, hh);
 }
 export function imgHtml(m, w = W0, hh = H0, extra = '') {
   return `<img class="chart" width="${Math.round(w)}" height="${Math.round(hh)}" alt="${esc(m.title || t('Gráfico'))}" data-chart="${esc(JSON.stringify(m))}" src="${svgDataUrl(svgOf(m, w, hh))}"${extra}>`;
@@ -72,9 +72,10 @@ export async function chartDialog(m0) {
   const m = JSON.parse(JSON.stringify(m0 || sample()));
   const type = h('select', { name: 'type' }, ...TYPES.map(([v, l]) => h('option', { value: v, selected: v === m.type ? true : null }, t(l))));
   const title = h('input', { name: 'title', value: m.title || '' });
+  const fx3d = h('input', { type: 'checkbox', name: 'fx3d', checked: m.fx3d !== false ? true : null });
   const g = dataGrid(m);
   const prev = h('div', { class: 'gx-prev' });
-  const refresh = () => { g.read(); m.type = type.value; m.title = title.value; prev.innerHTML = svgOf(m, 330, 210); };
+  const refresh = () => { g.read(); m.type = type.value; m.title = title.value; if (fx3d.checked) delete m.fx3d; else m.fx3d = false; prev.innerHTML = svgOf(m, 330, 210); };
   const btn = (label, fn) => h('button', { class: 'btn', type: 'button', onclick: () => { g.read(); fn(); g.build(); refresh(); } }, t(label));
   const tools = h('div', { class: 'gx-tools' },
     btn('Agregar categoría', () => { m.cats.push(`${t('Categoría')} ${m.cats.length + 1}`); m.series.forEach((s) => s.values.push(null)); }),
@@ -83,7 +84,7 @@ export async function chartDialog(m0) {
     btn('Quitar serie', () => { if (m.series.length > 1) m.series.pop(); }),
     btn('Cambiar filas y columnas', () => { const cats = m.series.map((s) => s.name); const series = m.cats.map((c, i) => ({ name: c, values: m.series.map((s) => s.values[i]) })); m.cats = cats; m.series = series; }));
   const body = h('div', { class: 'gx-dlg', oninput: refresh, onchange: refresh },
-    h('div', { class: 'gx-row' }, h('label', { class: 'field' }, h('span', {}, t('Tipo de gráfico')), type), h('label', { class: 'field' }, h('span', {}, t('Título del gráfico')), title)),
+    h('div', { class: 'gx-row' }, h('label', { class: 'field' }, h('span', {}, t('Tipo de gráfico')), type), h('label', { class: 'field' }, h('span', {}, t('Título del gráfico')), title), h('label', { class: 'chk' }, fx3d, h('span', {}, t('Efecto 3D')))),
     h('div', { class: 'gx-main' }, h('div', { class: 'gx-data' }, h('p', { class: 'gx-hint' }, t('Escriba o pegue los datos: la primera fila son los nombres de las series y la primera columna, las categorías. En Dispersión (XY), la primera serie son los valores de X.')), h('div', { class: 'gx-scroll' }, g.el), tools), prev));
   refresh();
   const ok = await modal({ title: m0 ? t('Editar datos del gráfico') : t('Insertar gráfico'), body, width: '860px', buttons: [{ label: t('Cancelar'), value: null }, { label: m0 ? t('Aceptar') : t('Insertar'), value: true, primary: true }] });
@@ -113,12 +114,13 @@ export function resized(img) { if (img?.classList.contains('chart')) rerender(im
 // ------------------------------------------------------------------ .docx: gráfico nativo
 const X = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const col = (n) => { let s = ''; n += 1; while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
+export function toggle3d(img) { const m = modelOf(img); if (!m) return; if (m.fx3d === false) delete m.fx3d; else m.fx3d = false; rerender(img, m); C.shell.markDirty(); return m.fx3d !== false; }
 export function chartPartXml(m) {
   const L = {
     catCells: m.cats.map((_, i) => ({ r: i + 1, c: 0 })), cats: m.cats.map(String),
     series: m.series.map((s, k) => ({ name: s.name, nameAt: { r: 0, c: k + 1 }, cells: m.cats.map((_, i) => ({ r: i + 1, c: k + 1 })), data: s.values })),
   };
-  const xml = chartSpaceXml({ type: m.type, title: m.title, colors: COLORS }, L, 'Hoja1');
+  const xml = chartSpaceXml({ type: m.type, title: m.title, colors: COLORS, fx3d: m.fx3d }, L, 'Hoja1');
   if (!xml) return null;
   return xml.replace('</c:chartSpace>', '<c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>');
 }
