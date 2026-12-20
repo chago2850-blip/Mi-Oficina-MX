@@ -103,7 +103,7 @@ try {
     assert.equal(await fx(w, 21, 0, '=JERARQUIA.EQV(7,C2:C5)'), 2);
     assert.equal(await fx(w, 22, 0, '=CONCAT(D2:D3,"!")'), 'NorteSur!');
     near(await fx(w, 23, 0, '=PRONOSTICO.ETS(7,{2;4;6;8;10;12},{1;2;3;4;5;6})'), 14, 0.5);
-    assert.equal(await w.evaluate(() => window.__calcula.wb.editText(23, 0)), '=PRONOSTICO.ETS(7,{2;4;6;8;10;12},{1;2;3;4;5;6})'.replace(/,/g, ','));
+    assert.equal(await w.evaluate(() => window.__calcula.wb.editText(23, 0)), EN ? '=FORECAST.ETS(7,{2;4;6;8;10;12},{1;2;3;4;5;6})' : '=PRONOSTICO.ETS(7,{2;4;6;8;10;12},{1;2;3;4;5;6})');
     log('Funciones nuevas: DIVIDIRTEXTO, REGEX…, PORCENTAJEDE, INDIRECTO, COINCIDIRX, AGRUPARPOR, JERARQUIA, CONCAT, PRONOSTICO.ETS');
     await w.evaluate(() => { const { wb } = window.__calcula; wb.action('x', () => { for (let r = 10; r < 25; r++) for (let c = 0; c < 4; c++) wb.setRaw(r, c, null); }); });
 
@@ -193,7 +193,7 @@ try {
 
     // ---- buscar todos
     await w.evaluate(() => { setTimeout(() => window.__calcula.X1.findDialog(false)); }); await w.waitForSelector('.x1-find');
-    await w.fill('.x1-find [name=q]', 'norte'); await w.click('.x1-find button:has-text("Buscar todos")'); await wait(200);
+    await w.fill('.x1-find [name=q]', 'norte'); await w.click(`.x1-find button:has-text("${EN ? 'Find All' : 'Buscar todos'}")`); await wait(200);
     assert.equal(await w.evaluate(() => document.querySelectorAll('.x1-finditem').length), 2);
     await closeModal(w); await wait(200);
     log('Buscar todos');
@@ -209,7 +209,7 @@ try {
     await reopen(w, path.join(out, 'parte1.xlsx')); await wait(500);
     const x3 = await w.evaluate(() => window.__calcula.wb.sheet.x3);
     assert.equal(x3.view.grid, false); assert.equal(x3.view.headings, false); assert.deepEqual(x3.breaks.rows, [20]); assert.deepEqual(x3.hiddenCols, [3]);
-    await fx(w, 50, 0, '=AGRUPARPOR(D2:D5,C2:C5,SUMA)'); assert.equal(await raw(w, 50, 0), '=GROUPBY(D2:D5,C2:C5,SUM)'); assert.equal(await w.evaluate(() => window.__calcula.wb.editText(50, 0)), '=AGRUPARPOR(D2:D5,C2:C5,SUMA)');
+    await fx(w, 50, 0, '=AGRUPARPOR(D2:D5,C2:C5,SUMA)'); assert.equal(await raw(w, 50, 0), '=GROUPBY(D2:D5,C2:C5,SUM)'); assert.equal(await w.evaluate(() => window.__calcula.wb.editText(50, 0)), EN ? '=GROUPBY(D2:D5,C2:C5,SUM)' : '=AGRUPARPOR(D2:D5,C2:C5,SUMA)');
     await cmd(w, 'viewNormal'); await cmd(w, 'viewGrid'); await cmd(w, 'viewHeadings');
     log('Vista: cuadrícula, encabezados y vista previa de saltos de página');
   }
@@ -364,6 +364,116 @@ try {
     shapes = await w.evaluate(async (f) => { const { wb, X2 } = window.__calcula; const d = await window.oficina.readPath(f); wb.sheet.x3.shapes = []; await X2.readXlsxShapes(d.bytes, wb); return wb.sheet.x3.shapes.map((o) => ({ kind: o.kind, shape: o.shape, text: o.text, src: !!o.src })); }, f2);
     assert.equal(shapes.length, 4, JSON.stringify(shapes)); assert.equal(shapes[0].shape, 'rightArrow'); assert.ok(shapes[3].src);
     log('Formas, imágenes, casillas, comentarios y configuración de página en .xlsx (Excel y LibreOffice)');
+  }
+
+  if (!only || only === '3') {
+    await w.evaluate(() => window.__shell.newDoc('blank')); await wait(400);
+    const rows = [['Fecha', 'Región', 'Producto', 'Ventas']];
+    const reg = ['Norte', 'Sur', 'Centro'], prod = ['Café', 'Té'];
+    for (let i = 0; i < 24; i++) rows.push([`${String((i % 28) + 1).padStart(2, '0')}/${String((i % 12) + 1).padStart(2, '0')}/${2024 + Math.floor(i / 12)}`, reg[i % 3], prod[i % 2], 100 + i * 10]);
+    await set(w, rows.flatMap((row, r) => row.map((v, c) => [r, c, v])));
+    assert.ok(typeof (await val(w, 1, 0)) === 'number', 'fecha');
+    // --- tabla con Ctrl+T y pestaña Diseño de tabla
+    await selR(w, 0, 0); await w.evaluate(() => window.__calcula.grid.canvas.focus()); await w.keyboard.press('Control+t'); await wait(200);
+    let tb = await w.evaluate(() => window.__calcula.wb.sheet.x3.tables[0]);
+    assert.equal(tb.name, 'Tabla_1'); assert.deepEqual([tb.r1, tb.c1, tb.r2, tb.c2], [0, 0, 24, 3]); assert.equal(tb.header, true);
+    assert.equal(await w.evaluate(() => !document.querySelector('#rtab-tableDesign').hidden), true, `pestaña Diseño de tabla visible ${await w.evaluate(() => JSON.stringify({ cur: !!window.__calcula.XD.currentTable(), sel: window.__calcula.grid.sel, vis: [...window.__shell.ribbon.visibleContextual], n: document.querySelectorAll('#rtab-tableDesign').length }))}`);
+    assert.equal((await style(w, 0, 0)).color, '#FFFFFF');
+    assert.ok(typeof (await fx(w, 0, 8, '=CONTARA(Tabla_1)')) === 'number');
+    await cmd(w, 'tbl_total'); await wait(200);
+    tb = await w.evaluate(() => window.__calcula.wb.sheet.x3.tables[0]);
+    assert.equal(tb.r2, 25); assert.equal(await raw(w, 25, 3), '=SUBTOTAL(109,D2:D25)'); assert.equal(await val(w, 25, 3), 24 * 100 + 10 * 276);
+    await cmd(w, 'tbl_banded'); assert.equal((await style(w, 2, 1)).bg, undefined);
+    await cmd(w, 'tbl_firstCol'); assert.equal((await style(w, 5, 0)).b, true);
+    assert.equal(await w.evaluate(() => window.__calcula.XD.renameTable('Ventas2024')), null);
+    await w.evaluate(() => window.__calcula.XD.renameTable('Ventas_2024'));
+    await fx(w, 0, 9, '=SUMA(Ventas_2024)');
+    assert.ok(typeof (await val(w, 0, 9)) === 'number');
+    await cmd(w, 'tbl_total'); assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.x3.tables[0].r2), 24); assert.equal(await raw(w, 25, 3), null);
+    await selR(w, 30, 8); await wait(100);
+    assert.equal(await w.evaluate(() => document.querySelector('#rtab-tableDesign').hidden), true);
+    log('Tabla (Ctrl+T) con Diseño de tabla: fila de totales, bandas, primera columna y nombre en fórmulas');
+
+    // --- Análisis rápido
+    await selR(w, 0, 2, 24, 3);
+    await w.evaluate(() => window.__calcula.grid.canvas.focus()); await w.keyboard.press('Control+q'); await wait(200);
+    assert.equal(await w.locator('.x3-qa').count(), 1);
+    await w.click('.x3-qa .x3-qbtn:first-child'); await wait(100);
+    const cf = await w.evaluate(() => window.__calcula.wb.sheet.cf.map((r) => [r.type, r.range]));
+    assert.deepEqual(cf.at(-1), ['bar', 'D2:D25']);
+    await w.evaluate(() => window.__calcula.XD.quickAnalysis('totals')); await w.click('.x3-qa .x3-qbtn:first-child'); await wait(100);
+    assert.equal(await raw(w, 25, 3), '=SUM(D2:D25)'); await cmd(w, 'undo');
+    await w.evaluate(() => window.__calcula.XD.quickAnalysis('charts')); await w.click('.x3-qa .x3-qbtn:first-child'); await wait(200);
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.charts.at(-1).type), 'column');
+    await w.keyboard.press('Escape');
+    log('Análisis rápido (Ctrl+Q): barras de datos, totales y gráfico');
+
+    // --- escala de tiempo
+    await selR(w, 3, 1);
+    const tl = await w.evaluate(() => window.__calcula.XD.insertTimeline(0));
+    assert.equal(tl.level, 'month'); await wait(200);
+    assert.ok(await w.locator('.x3-timeline .x3-tlp').count() >= 12, await w.evaluate(() => JSON.stringify({ n: document.querySelectorAll('.x3-timeline').length, tl: window.__calcula.wb.sheet.x3.timelines, f: window.__calcula.wb.sheet.filter?.range, v: window.__calcula.wb.value(1, 0), fmt: window.__calcula.wb.sheet.style(1, 0) })));
+    await w.evaluate((id) => window.__calcula.XD.setTimeline(id, null, null, 'year'), tl.id);
+    assert.equal(await w.locator('.x3-timeline .x3-tlp').count(), 2);
+    await w.click('.x3-timeline .x3-tlp[data-k="2025"]'); await wait(200);
+    const hid = await w.evaluate(() => [...window.__calcula.wb.sheet.hiddenRows].sort((a, b) => a - b));
+    assert.equal(hid.length, 12); assert.equal(hid[0], 1); assert.equal(hid[11], 12);
+    await w.evaluate((id) => window.__calcula.XD.setTimeline(id, null), tl.id);
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.hiddenRows.size), 0);
+    log('Escala de tiempo por años, trimestres y meses que filtra la tabla');
+
+    // --- vistas personalizadas
+    await w.evaluate((id) => window.__calcula.XD.setTimeline(id, '2024', '2024'), tl.id);
+    await w.evaluate(() => window.__calcula.XD.saveView('Solo 2024'));
+    await w.evaluate((id) => window.__calcula.XD.setTimeline(id, null), tl.id);
+    await w.evaluate(() => { const { X1 } = window.__calcula; window.__calcula.grid.select(0, 2); X1.hideCols(true); });
+    await w.evaluate(() => window.__calcula.XD.showView('Solo 2024'));
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.hiddenRows.size), 12);
+    assert.deepEqual(await w.evaluate(() => window.__calcula.wb.sheet.x3.hiddenCols), []);
+    await w.evaluate((id) => window.__calcula.XD.setTimeline(id, null), tl.id);
+    log('Vistas personalizadas (filtros, columnas ocultas, impresión)');
+
+    // --- formulario de datos
+    await selR(w, 1, 0);
+    const fr = await w.evaluate(() => window.__calcula.XD.dataForm([{ do: 'next' }, { set: { Ventas: '999' }, do: 'next' }, { do: 'new' }, { set: { Región: 'Oeste', Producto: 'Café', Ventas: '50' } }]));
+    assert.equal(await val(w, 2, 3), 999); assert.equal(await val(w, 25, 1), 'Oeste'); assert.equal(await val(w, 25, 3), 50);
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.x3.tables[0].r2), 25, 'la tabla crece con el registro nuevo');
+    log('Formulario de datos: editar, navegar y agregar registros');
+
+    // --- tablas dinámicas recomendadas y gráfico dinámico
+    await selR(w, 1, 1);
+    const cands = await w.evaluate(() => window.__calcula.XD.pivotCandidates({ r1: 0, c1: 0, r2: 25, c2: 3 }).list);
+    assert.ok(cands.some((c) => c.rows === 'Región' && c.value === 'Ventas' && c.agg === 'sum'), JSON.stringify(cands));
+    const idx = cands.findIndex((c) => c.rows === 'Región' && c.value === 'Ventas');
+    await w.evaluate((i) => window.__calcula.XD.recommendedPivots({ r1: 0, c1: 0, r2: 25, c2: 3 }, i), idx); await wait(300);
+    assert.ok(await w.evaluate(() => !!window.__calcula.wb.sheet.pivot));
+    const pc = await w.evaluate(() => window.__calcula.XD.pivotChart().then((c) => JSON.parse(JSON.stringify(c))));
+    assert.equal(pc.pivotChart, true); assert.ok(pc.range.startsWith('A2:'), pc.range);
+    const cats = await opt(w, 0); assert.ok(cats.xAxis.data.includes('Norte'), JSON.stringify(cats.xAxis.data));
+    log('Tablas dinámicas recomendadas y gráfico dinámico');
+
+    // --- hoja de previsión
+    await cmd(w, 'newSheet'); await wait(200);
+    const serie = [['Mes', 'Ventas']]; for (let i = 0; i < 24; i++) serie.push([`01/${String((i % 12) + 1).padStart(2, '0')}/${2023 + Math.floor(i / 12)}`, 100 + i * 5 + (i % 12 < 6 ? 20 : -20)]);
+    await set(w, serie.flatMap((row, r) => row.map((v, c) => [r, c, v])));
+    await selR(w, 0, 0, 24, 1);
+    const fs2 = await w.evaluate(() => window.__calcula.XD.forecastSheet({ periods: 6, conf: 95, season: 0, chart: 'line' }).then((s) => s.name));
+    assert.ok(/^(Previsión|Forecast)1$/.test(fs2), fs2);
+    const f1 = await val(w, 25, 2), lo = await val(w, 25, 3), hi = await val(w, 25, 4);
+    assert.ok(typeof f1 === 'number' && lo < f1 && f1 < hi, `${lo} < ${f1} < ${hi}`);
+    assert.ok(/^=FORECAST\.ETS\(A26,/.test(await raw(w, 25, 2)), await raw(w, 25, 2));
+    assert.ok((await w.evaluate(() => window.__calcula.wb.editText(25, 2))).startsWith(EN ? '=FORECAST.ETS(' : '=PRONOSTICO.ETS('));
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.charts.length), 1);
+    log(`Hoja de previsión con intervalo de confianza (${Math.round(lo)} < ${Math.round(f1)} < ${Math.round(hi)})`);
+
+    // --- guardar y reabrir: tablas, escala de tiempo y vistas
+    await w.evaluate(() => { window.__shell.doc.name = 'parte3.xlsx'; }); await w.evaluate(() => window.__shell.saveAsFormat('xlsx', 'xlsx'));
+    const f3 = path.join(out, 'parte3.xlsx');
+    await reopen(w, f3); await wait(600);
+    const back = await w.evaluate(() => { const { wb } = window.__calcula; const s0 = wb.sheets[0]; return { tables: s0.x3?.tables?.map((x) => x.name), tl: s0.x3?.timelines?.length, views: (wb.x22?.customViews || []).map((v) => v.name), names: (wb.names || []).map((n) => n.name) }; });
+    assert.deepEqual(back.tables, ['Ventas_2024']); assert.equal(back.tl, 1); assert.deepEqual(back.views, ['Solo 2024']); assert.ok(back.names.includes('Ventas_2024'));
+    if (hasSoffice) execFileSync('soffice', ['--headless', '--convert-to', 'csv', '--outdir', out, f3], { stdio: 'ignore', timeout: 120000 });
+    log('Tablas, escalas de tiempo y vistas se conservan al guardar en .xlsx');
   }
 
   await closeApp('calcula'); await wait(600);

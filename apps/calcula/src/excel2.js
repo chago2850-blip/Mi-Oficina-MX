@@ -213,7 +213,7 @@ function editText(id) {
   const el = C.grid.chartLayer.querySelector(`[data-shape="${id}"]`); const tx = el?.querySelector('.x2-text'); if (!tx) return;
   tx.contentEditable = 'true'; tx.focus();
   const r = document.createRange(); r.selectNodeContents(tx); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
-  const done = () => { tx.removeEventListener('blur', done); tx.contentEditable = 'false'; const v = tx.innerText.replace(/\n$/, ''); const o = shapes().find((x) => x.id === id); if (o && o.text !== v) commit('Escribir en la forma', (l) => { l.find((y) => y.id === id).text = v; }); };
+  const done = () => { tx.removeEventListener('blur', done); tx.contentEditable = 'false'; getSelection()?.removeAllRanges(); const v = tx.innerText.replace(/\n$/, ''); const o = shapes().find((x) => x.id === id); if (o && o.text !== v) commit('Escribir en la forma', (l) => { l.find((y) => y.id === id).text = v; }); };
   tx.addEventListener('blur', done);
   tx.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); tx.blur(); } e.stopPropagation(); });
 }

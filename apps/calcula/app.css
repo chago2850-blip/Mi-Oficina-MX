@@ -204,3 +204,33 @@ body.printing #printRoot .ppage { margin: 0; }
 .x3-cm textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
 .x3-cmin { width: 100%; box-sizing: border-box; font: inherit; }
 .x3-stats td:nth-child(n+2), .x3-stats th { text-align: right; }
+/* Datos (excel3.js) */
+.x3-qa { position: fixed; z-index: 60; width: 476px; background: #fff; border: 1px solid #C9CDD8; border-radius: 8px; box-shadow: 0 8px 28px rgba(20,22,40,.2); padding: 8px 10px; }
+.x3-qa .x1-muted { margin: 6px 2px 0; font-size: 11.5px; }
+.x3-qtabs { display: flex; gap: 2px; border-bottom: 1px solid #ECEDF2; margin-bottom: 8px; }
+.x3-qtabs button { border: 0; background: none; padding: 6px 9px; cursor: pointer; font-weight: 600; color: #555; border-bottom: 2px solid transparent; }
+.x3-qtabs button.on { color: #0A6B50; border-bottom-color: #0E9C74; }
+.x3-qbody { display: flex; flex-wrap: wrap; gap: 2px; }
+.x3-qbtn { width: 72px; display: flex; flex-direction: column; align-items: center; gap: 3px; border: 1px solid transparent; background: none; border-radius: 6px; padding: 6px 2px; cursor: pointer; color: #333; }
+.x3-qbtn:hover, .x3-qbtn:focus-visible { background: #F1F5F3; border-color: #CFE9E0; }
+.x3-qbtn small { font-size: 11px; text-align: center; line-height: 1.2; }
+.x3-recs { display: grid; gap: 6px; max-height: 380px; overflow: auto; }
+.x3-rec { display: flex; flex-direction: column; align-items: flex-start; text-align: left; border: 1px solid #E1E3EA; background: #fff; border-radius: 6px; padding: 8px 10px; cursor: pointer; }
+.x3-rec small { color: #666; margin-top: 2px; }
+.x3-rec.on { border-color: #0E9C74; background: #F0F8F5; }
+.x3-timeline { position: absolute; width: 380px; background: #fff; border: 1px solid #C9CDD8; border-radius: 8px; box-shadow: 0 4px 16px rgba(20,22,40,.12); padding: 0 0 4px; pointer-events: auto; cursor: move; font-size: 12.5px; }
+.x3-timeline .sl-head { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid #ECEDF2; }
+.x3-timeline .sl-head b { flex: 1; color: #1D2030; }
+.x3-timeline .sl-head button { border: 0; background: none; cursor: pointer; color: #6B6F80; border-radius: 4px; padding: 2px 4px; }
+.x3-tlinfo { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; color: #555; font-size: 12px; }
+.x3-tllevel { font-size: 11px; border: 0; background: none; color: #0A6B50; font-weight: 600; }
+.x3-tlbar { display: flex; gap: 2px; overflow-x: auto; padding: 4px 8px 6px; }
+.x3-tlp { flex: none; min-width: 54px; border: 1px solid #D5D8E2; background: #F6F7FA; color: #555; border-radius: 4px; padding: 6px 4px; cursor: pointer; font-size: 11.5px; }
+.x3-tlp.on { background: #0E9C74; border-color: #0E9C74; color: #fff; }
+.x3-formwrap { display: grid; grid-template-columns: 1fr 150px; gap: 14px; }
+.x3-form { display: grid; gap: 6px; max-height: 360px; overflow: auto; }
+.x3-form label { display: grid; grid-template-columns: 120px 1fr; align-items: center; gap: 8px; }
+.x3-form label span { text-align: right; color: #444; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.x3-fside { display: flex; flex-direction: column; gap: 6px; }
+.x3-fpos { text-align: center; color: #555; font-size: 12px; margin-bottom: 4px; }
+.x3-views { width: 100%; min-height: 150px; }

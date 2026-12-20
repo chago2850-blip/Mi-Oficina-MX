@@ -18,6 +18,7 @@ import * as GR from './graficos.js';
 import * as X1 from './excel1.js';
 import * as X2 from './excel2.js';
 import * as RV from './revisar.js';
+import * as XD from './excel3.js';
 import { FONT_NAMES, onFontsReady, SYSTEM_FONTS, onSystemFonts, addFontOptions } from '../../shared/fuentes.js';
 
 const wb = new Workbook();
@@ -343,6 +344,8 @@ function contextMenu(e, kind) {
     ...(kind === 'row' ? [{ label: 'Ocultar', icon: 'minus', run: () => X1.hideRows(true) }, { label: 'Mostrar', icon: 'plus', run: () => X1.hideRows(false) }] : kind === 'col' ? [{ label: 'Ocultar', icon: 'minus', run: () => X1.hideCols(true) }, { label: 'Mostrar', icon: 'plus', run: () => X1.hideCols(false) }] : []),
     ...(typeof wb.raw(grid.sel.r, grid.sel.c) === 'string' && /^\s*-?\d+([.,]\d+)?\s*$/.test(wb.raw(grid.sel.r, grid.sel.c)) ? [{ label: 'Convertir en número', icon: 'func', run: () => X1.convertToNumber() }] : []),
     { label: 'Agregar inspección', icon: 'find', run: () => X1.addWatch() },
+    { label: 'Análisis rápido', icon: 'flashFill', kbd: 'Ctrl+Q', run: () => XD.quickAnalysis() },
+    { label: 'Nuevo comentario', icon: 'comment', kbd: 'Ctrl+Alt+M', run: () => RV.newComment() },
   ];
   dropdown(anchor, items); anchor.remove();
 }
@@ -655,6 +658,19 @@ async function onCommand(cmd, arg) {
     case 'defineName': return F.defineName();
     case 'nameManager': return F.manageNames();
     case 'note': return F.noteDialog();
+    case 'quickAnalysis': return XD.quickAnalysis();
+    case 'createTable': return XD.currentTable() ? toast('La selección ya está dentro de una tabla.') : XD.createTable();
+    case 'recPivots': return XD.recommendedPivots();
+    case 'pivotChart': return XD.pivotChart();
+    case 'timeline': return XD.insertTimeline();
+    case 'forecastSheet': return XD.forecastSheet();
+    case 'dataForm': return XD.dataForm();
+    case 'customViews': return XD.customViewsDialog();
+    case 'tblName': return XD.renameTable();
+    case 'tblResize': return XD.resizeTable();
+    case 'tblPivot': return XD.tableToPivot();
+    case 'tblToRange': return XD.convertToRange();
+    case 'tbl_header': case 'tbl_total': case 'tbl_banded': case 'tbl_firstCol': case 'tbl_lastCol': case 'tbl_bandedCols': case 'tbl_filter': return XD.setTableOption(cmd.slice(4));
     case 'spelling': return RV.spelling();
     case 'thesaurus': return RV.thesaurus();
     case 'translate': return RV.translate();
@@ -815,18 +831,18 @@ const TABS = [
       { row: [{ cmd: 'numFmt', label: 'Formato de número', select: { options: [...FORMATS.map(([k, n]) => [k, n]), ['custom', 'Más formatos…']], width: '170px' } }] },
       { row: [{ cmd: 'accounting', label: 'Formato de número de contabilidad', icon: 'currency', split: () => [{ label: '$ Español (México)', run: () => onCommand('accounting') }, { label: '€ Euro', run: () => styleSel({ fmt: '_-* #,##0.00 "€"_-;-* #,##0.00 "€"_-;_-* "-"?? "€"_-;_-@_-' }) }, { label: 'US$ Dólar estadounidense', run: () => styleSel({ fmt: '_-"US$"* #,##0.00_-;-"US$"* #,##0.00_-;_-"US$"* "-"??_-;_-@_-' }) }, '-', { label: 'Moneda ($)', run: () => onCommand('currency') }] }, { cmd: 'currency', label: 'Moneda', icon: 'currency' }, { cmd: 'percent', label: 'Porcentaje', icon: 'percent' }, { cmd: 'commaStyle', label: 'Estilo de millares', icon: 'hr' }, { cmd: 'decInc', label: 'Aumentar decimales', icon: 'decInc' }, { cmd: 'decDec', label: 'Disminuir decimales', icon: 'decDec' }] },
     ] }] },
-    { label: 'Estilos', items: [{ stack: [{ cmd: 'cf', label: 'Formato condicional', icon: 'fill', showLabel: true, menu: () => F.cfMenu() }, { cmd: 'tableStyle', label: 'Dar formato como tabla', icon: 'table', showLabel: true, menu: () => F.tableStyleMenu() }, { cmd: 'cellStyles', label: 'Estilos de celda', icon: 'brush', showLabel: true, menu: () => DT.cellStylesMenu() }] }] },
+    { label: 'Estilos', items: [{ stack: [{ cmd: 'cf', label: 'Formato condicional', icon: 'fill', showLabel: true, menu: () => F.cfMenu() }, { cmd: 'tableStyle', label: 'Dar formato como tabla', icon: 'table', showLabel: true, menu: XD.tableStylesMenu }, { cmd: 'cellStyles', label: 'Estilos de celda', icon: 'brush', showLabel: true, menu: () => DT.cellStylesMenu() }] }] },
     { label: 'Celdas', items: [{ stack: [{ cmd: 'insert', label: 'Insertar', icon: 'rowAdd', showLabel: true, menu: insMenu }, { cmd: 'delete', label: 'Eliminar', icon: 'rowDel', showLabel: true, menu: delMenu }, { cmd: 'format', label: 'Formato', icon: 'brush', showLabel: true, menu: fmtMenu }] }] },
     { label: 'Edición', items: [{ stack: [{ cmd: 'autoSum', label: 'Autosuma', icon: 'sum', showLabel: true, menu: sumMenu }, { cmd: 'fillMenu', label: 'Rellenar', icon: 'arrow', showLabel: true, menu: fillMenu }, { cmd: 'clear', label: 'Borrar', icon: 'clear', showLabel: true, menu: clearMenu }] }, { stack: [{ cmd: 'sort', label: 'Ordenar y filtrar', icon: 'filter', showLabel: true, menu: () => [{ label: 'Ordenar de A a Z', icon: 'sortAsc', run: () => sortSel(true) }, { label: 'Ordenar de Z a A', icon: 'sortDesc', run: () => sortSel(false) }, { label: 'Orden personalizado…', icon: 'sortAsc', run: () => DT.sortDialog() }, '-', { label: 'Filtro', icon: 'filter', kbd: 'Ctrl+Mayús+L', run: toggleFilter }, { label: 'Borrar', icon: 'clear', run: () => onCommand('clearFilter') }, { label: 'Volver a aplicar', icon: 'recover', run: () => onCommand('reapplyFilter') }] }, { cmd: 'findSelect', label: 'Buscar y seleccionar', icon: 'find', showLabel: true, menu: X1.findMenu }, { cmd: 'flashFill', label: 'Relleno rápido', icon: 'flashFill', showLabel: true, kbd: 'Ctrl+E' }] }] },
   ] },
   { id: 'insert', label: 'Insertar', groups: [
-    { label: 'Tablas', items: [{ cmd: 'pivot', label: 'Tabla dinámica', icon: 'layout', size: 'lg' }, { cmd: 'tableStyle', label: 'Tabla', icon: 'table', size: 'lg', menu: () => F.tableStyleMenu() }] },
+    { label: 'Tablas', items: [{ cmd: 'pivot', label: 'Tabla dinámica', icon: 'layout', size: 'lg' }, { stack: [{ cmd: 'recPivots', label: 'Dinámicas recomendadas', icon: 'layout', showLabel: true }, { cmd: 'createTable', label: 'Tabla', icon: 'table', showLabel: true, kbd: 'Ctrl+T' }] }] },
     { label: 'Ilustraciones', items: [{ cmd: 'insertImage', label: 'Imágenes', icon: 'image', size: 'lg' }, { stack: [{ cmd: 'shapes', label: 'Formas', icon: 'rect', showLabel: true, menu: X2.shapesMenu }, { cmd: 'insertIcon', label: 'Iconos', icon: 'icons', showLabel: true }, { cmd: 'shapeFormat', label: 'Formato de forma', icon: 'brush', showLabel: true, menu: X2.shapeFormatMenu }] }] },
-    { label: 'Texto', items: [{ cmd: 'insertTextBox', label: 'Cuadro de texto', icon: 'textbox', size: 'lg' }, { cmd: 'insertWordArt', label: 'WordArt', icon: 'textFx', size: 'lg' }, { cmd: 'headerFooter', label: 'Encabezado y pie', icon: 'header', size: 'lg' }] },
+    { label: 'Texto', items: [{ stack: [{ cmd: 'insertTextBox', label: 'Cuadro de texto', icon: 'textbox', showLabel: true }, { cmd: 'insertWordArt', label: 'WordArt', icon: 'textFx', showLabel: true }, { cmd: 'headerFooter', label: 'Encabezado y pie', icon: 'header', showLabel: true }] }] },
     { label: 'Controles', items: [{ cmd: 'insertCheckbox', label: 'Casilla', icon: 'check', size: 'lg', menu: () => [{ label: 'Insertar casilla', run: () => onCommand('insertCheckbox') }, { label: 'Quitar casillas', run: () => onCommand('removeCheckbox') }] }] },
-    { label: 'Gráficos', items: [{ cmd: 'insertChart', label: 'Gráfico recomendado', icon: 'chart', size: 'lg' }, { cmd: 'charts', label: 'Todos los gráficos', icon: 'chartPie', size: 'lg', menu: chartMenu }] },
+    { label: 'Gráficos', items: [{ cmd: 'insertChart', label: 'Gráfico recomendado', icon: 'chart', size: 'lg' }, { cmd: 'charts', label: 'Todos los gráficos', icon: 'chartPie', size: 'lg', menu: chartMenu }, { cmd: 'pivotChart', label: 'Gráfico dinámico', icon: 'chart', size: 'lg' }] },
     { label: 'Minigráficos', items: [{ stack: [{ cmd: 'sparkline', label: 'Línea', icon: 'chartLine', showLabel: true }, { cmd: 'sparklineCol', label: 'Columna', icon: 'chart', showLabel: true }, { cmd: 'sparklineWin', label: 'Ganancia o pérdida', icon: 'decDec', showLabel: true }] }] },
-    { label: 'Filtros', items: [{ cmd: 'slicer', label: 'Segmentación de datos', icon: 'filter', size: 'lg' }] },
+    { label: 'Filtros', items: [{ stack: [{ cmd: 'slicer', label: 'Segmentación', icon: 'filter', showLabel: true }, { cmd: 'timeline', label: 'Escala de tiempo', icon: 'recover', showLabel: true }] }] },
     { label: 'Funciones', items: [{ cmd: 'insertFunction', label: 'Función', icon: 'func', size: 'lg' }, { cmd: 'dateTime', label: 'Fecha y hora', icon: 'recover', size: 'lg', menu: () => [{ label: 'Fecha de hoy', kbd: 'Ctrl+;', run: () => onCommand('insertDate') }, { label: 'Hora actual', kbd: 'Ctrl+Mayús+;', run: () => onCommand('insertTime') }] }, { cmd: 'autoSum', label: 'Autosuma', icon: 'sum', size: 'lg', menu: sumMenu }] },
     { label: 'Vínculos', items: [{ cmd: 'hyperlink', label: 'Hipervínculo', icon: 'link', size: 'lg', kbd: 'Ctrl+K' }] },
     { label: 'Hojas', items: [{ cmd: 'newSheet', label: 'Hoja nueva', icon: 'sheetAdd', size: 'lg' }] },
@@ -848,9 +864,9 @@ const TABS = [
   { id: 'data', label: 'Datos', groups: [
     { label: 'Obtener y transformar', items: [{ cmd: 'getData', label: 'Obtener datos', icon: 'open', size: 'lg', menu: () => [{ label: 'Desde texto/CSV…', run: () => onCommand('getDataCsv') }, { label: 'Desde un libro de Excel…', run: () => onCommand('getDataXlsx') }, { label: 'Desde JSON…', run: () => onCommand('getDataJson') }, '-', { label: 'Desde tabla o rango', run: () => onCommand('getDataRange') }] }, { cmd: 'refreshAll', label: 'Actualizar todo', icon: 'recover', size: 'lg' }, { cmd: 'queries', label: 'Consultas y conexiones', icon: 'layout', size: 'lg' }] },
     { label: 'Ordenar y filtrar', items: [{ cmd: 'sortAsc', label: 'A → Z', icon: 'sortAsc', size: 'lg' }, { cmd: 'sortDesc', label: 'Z → A', icon: 'sortDesc', size: 'lg' }, { cmd: 'sortDialog', label: 'Ordenar…', icon: 'sortAsc', size: 'lg' }, { cmd: 'sortLists', label: 'Listas de ordenamiento…', icon: 'bullets', size: 'lg' }, { cmd: 'filter', label: 'Filtro', icon: 'filter', size: 'lg', kbd: 'Ctrl+Mayús+L' }, { cmd: 'stdFilter', label: 'Filtro estándar…', icon: 'filter', size: 'lg' }] },
-    { label: 'Herramientas de datos', items: [{ cmd: 'textToColumns', label: 'Texto en columnas…', icon: 'columns', size: 'lg' }, { cmd: 'subtotals', label: 'Subtotales…', icon: 'sum', size: 'lg' }, { cmd: 'duplicates', label: 'Quitar duplicados…', icon: 'trash', size: 'lg' }, { cmd: 'consolidate', label: 'Consolidar…', icon: 'layout', size: 'lg' }, { cmd: 'validation', label: 'Validación de datos', icon: 'check', size: 'lg' }, { cmd: 'clearValidation', label: 'Quitar validación', icon: 'close', size: 'lg' }, { cmd: 'refreshPivot', label: 'Actualizar dinámica', icon: 'recover', size: 'lg' }] },
-    { label: 'Análisis', items: [{ cmd: 'statsMenu', label: 'Estadísticas', icon: 'chart', size: 'lg', menu: statsMenu }, { cmd: 'fillRandom', label: 'Números aleatorios…', icon: 'func', size: 'lg' }] },
-    { label: 'Previsión', items: [{ cmd: 'whatIf', label: 'Análisis de hipótesis', icon: 'func', size: 'lg', menu: () => [{ label: 'Administrador de escenarios…', run: () => onCommand('scenarios') }, { label: 'Crear escenario…', run: () => onCommand('scenarioNew') }, { label: 'Operaciones múltiples (tabla de datos)…', run: () => onCommand('multipleOps') }, '-', { label: 'Buscar objetivo…', run: () => onCommand('goalSeek') }, { label: 'Solver…', run: () => onCommand('solver') }] }] },
+    { label: 'Herramientas de datos', items: [{ cmd: 'textToColumns', label: 'Texto en columnas…', icon: 'columns', size: 'lg' }, { cmd: 'subtotals', label: 'Subtotales…', icon: 'sum', size: 'lg' }, { cmd: 'duplicates', label: 'Quitar duplicados…', icon: 'trash', size: 'lg' }, { cmd: 'consolidate', label: 'Consolidar…', icon: 'layout', size: 'lg' }, { cmd: 'validation', label: 'Validación de datos', icon: 'check', size: 'lg' }, { cmd: 'dataForm', label: 'Formulario', icon: 'textbox', size: 'lg' }, { cmd: 'clearValidation', label: 'Quitar validación', icon: 'close', size: 'lg' }, { cmd: 'refreshPivot', label: 'Actualizar dinámica', icon: 'recover', size: 'lg' }] },
+    { label: 'Análisis', items: [{ cmd: 'quickAnalysis', label: 'Análisis rápido', icon: 'flashFill', size: 'lg', kbd: 'Ctrl+Q' }, { cmd: 'statsMenu', label: 'Estadísticas', icon: 'chart', size: 'lg', menu: statsMenu }, { cmd: 'fillRandom', label: 'Números aleatorios…', icon: 'func', size: 'lg' }] },
+    { label: 'Previsión', items: [{ cmd: 'whatIf', label: 'Análisis de hipótesis', icon: 'func', size: 'lg', menu: () => [{ label: 'Administrador de escenarios…', run: () => onCommand('scenarios') }, { label: 'Crear escenario…', run: () => onCommand('scenarioNew') }, { label: 'Operaciones múltiples (tabla de datos)…', run: () => onCommand('multipleOps') }, '-', { label: 'Buscar objetivo…', run: () => onCommand('goalSeek') }, { label: 'Solver…', run: () => onCommand('solver') }] }, { cmd: 'forecastSheet', label: 'Hoja de previsión', icon: 'chartLine', size: 'lg' }] },
     { label: 'Esquema', items: [{ stack: [{ cmd: 'group', label: 'Agrupar', icon: 'group', showLabel: true }, { cmd: 'ungroup', label: 'Desagrupar', icon: 'close', showLabel: true }] }, { stack: [{ cmd: 'hideDetail', label: 'Ocultar detalle', icon: 'minus', showLabel: true }, { cmd: 'showDetail', label: 'Mostrar detalle', icon: 'plus', showLabel: true }] }] },
     { label: 'Exportar', items: [{ cmd: 'exportCsv', label: 'Guardar CSV', icon: 'words', size: 'lg' }, { cmd: 'exportOds', label: 'Guardar ODS', icon: 'sheet', size: 'lg' }] },
   ] },
@@ -862,8 +878,14 @@ const TABS = [
     { label: 'Notas', items: [{ cmd: 'note', label: 'Nueva nota', icon: 'comment', size: 'lg' }, { stack: [{ cmd: 'deleteNote', label: 'Eliminar nota', icon: 'trash', showLabel: true }, { cmd: 'showNotes', label: 'Mostrar todas las notas', icon: 'eye', showLabel: true }] }] },
     { label: 'Proteger', items: [{ cmd: 'protect', label: 'Proteger hoja', icon: 'freeze', size: 'lg' }, { cmd: 'protectBook', label: 'Proteger libro', icon: 'sheet', size: 'lg' }, { cmd: 'unlockCells', label: 'Desbloquear celdas', icon: 'check', size: 'lg' }] },
   ] },
+  { id: 'tableDesign', label: 'Diseño de tabla', contextual: true, groups: [
+    { label: 'Propiedades', items: [{ stack: [{ cmd: 'tblName', label: 'Nombre de tabla', icon: 'textbox', showLabel: true }, { cmd: 'tblResize', label: 'Cambiar tamaño de la tabla', icon: 'table', showLabel: true }] }] },
+    { label: 'Herramientas', items: [{ stack: [{ cmd: 'tblPivot', label: 'Resumir con tabla dinámica', icon: 'layout', showLabel: true }, { cmd: 'duplicates', label: 'Quitar duplicados', icon: 'trash', showLabel: true }, { cmd: 'tblToRange', label: 'Convertir en rango', icon: 'clear', showLabel: true }] }, { cmd: 'slicer', label: 'Insertar segmentación de datos', icon: 'filter', size: 'lg' }, { cmd: 'timeline', label: 'Escala de tiempo', icon: 'recover', size: 'lg' }] },
+    { label: 'Opciones de estilo de tabla', items: [{ stack: [{ cmd: 'tbl_header', label: 'Fila de encabezado', icon: 'check', showLabel: true }, { cmd: 'tbl_total', label: 'Fila de totales', icon: 'sum', showLabel: true }, { cmd: 'tbl_banded', label: 'Filas con bandas', icon: 'distRows', showLabel: true }] }, { stack: [{ cmd: 'tbl_firstCol', label: 'Primera columna', icon: 'bold', showLabel: true }, { cmd: 'tbl_lastCol', label: 'Última columna', icon: 'bold', showLabel: true }, { cmd: 'tbl_bandedCols', label: 'Columnas con bandas', icon: 'distCols', showLabel: true }] }, { stack: [{ cmd: 'tbl_filter', label: 'Botón de filtro', icon: 'filter', showLabel: true }] }] },
+    { label: 'Estilos de tabla', items: [{ cmd: 'tblStyles', label: 'Estilos rápidos', icon: 'tableStyle', size: 'lg', menu: XD.tableStylesMenu }] },
+  ] },
   { id: 'view', label: 'Vista', groups: [
-    { label: 'Vistas de libro', items: [{ cmd: 'viewNormal', label: 'Normal', icon: 'sheet', size: 'lg' }, { cmd: 'viewPageBreak', label: 'Ver salt. Página', icon: 'pageSetup', size: 'lg' }, { cmd: 'viewPageLayout', label: 'Diseño de página', icon: 'viewPrint', size: 'lg' }] },
+    { label: 'Vistas de libro', items: [{ cmd: 'viewNormal', label: 'Normal', icon: 'sheet', size: 'lg' }, { cmd: 'viewPageBreak', label: 'Ver salt. Página', icon: 'pageSetup', size: 'lg' }, { cmd: 'viewPageLayout', label: 'Diseño de página', icon: 'viewPrint', size: 'lg' }, { cmd: 'customViews', label: 'Vistas personalizadas', icon: 'eye', size: 'lg' }] },
     { label: 'Mostrar', items: [{ stack: [{ cmd: 'viewGrid', label: 'Líneas de cuadrícula', icon: 'borders', showLabel: true }, { cmd: 'viewFormulaBar', label: 'Barra de fórmulas', icon: 'func', showLabel: true }, { cmd: 'viewHeadings', label: 'Encabezados', icon: 'table', showLabel: true }] }] },
     { label: 'Zoom', items: [{ cmd: 'zoomDialog', label: 'Zoom', icon: 'zoomIn', size: 'lg' }, { cmd: 'zoomReset', label: '100 %', icon: 'zoomIn', size: 'lg' }, { cmd: 'zoomSel', label: 'Ampliar selección', icon: 'zoomIn', size: 'lg' }, { stack: [{ cmd: 'zoomIn', label: 'Acercar', icon: 'zoomIn', showLabel: true }, { cmd: 'zoomOut', label: 'Alejar', icon: 'zoomOut', showLabel: true }] }] },
     { label: 'Ventana', items: [{ cmd: 'freezePanes', label: 'Inmovilizar', icon: 'freeze', size: 'lg', menu: freezeMenu }, { cmd: 'watchWindow', label: 'Ventana Inspección', icon: 'find', size: 'lg' }] },
@@ -885,6 +907,7 @@ CE.init({ wb, grid, shell, act, refresh, switchSheet, sel: () => grid.range, cla
 X1.init({ wb, grid, shell, act, refresh, switchSheet, refreshCharts, applyFilter, sel: () => grid.range, clamp: (g) => clampToUsed(g), formatCells: (i) => formatCells(i), traceError: () => AN.traceError(), get zoom() { return zoom; } });
 X1.setAddName(F.addName);
 RV.init({ wb, grid, shell, act, refresh, switchSheet, sel: () => grid.range, clamp: (g) => clampToUsed(g) });
+XD.init({ wb, grid, shell, act, refresh, switchSheet, applyFilter, refreshCharts, mountCharts, sel: () => grid.range, clamp: (g) => clampToUsed(g), insertChart: (k) => insertChart(k), get zoom() { return zoom; } });
 X2.init({ wb, grid, shell, act, refresh, switchSheet, refreshCharts, mountCharts, charts: () => charts, sel: () => grid.range, clamp: (g) => clampToUsed(g), docName: () => shell.doc.name.replace(/\.[^.]+$/, ''), setViewMode: (m) => X1.setViewMode(m) });
 { const pc = grid.positionCharts.bind(grid); grid.positionCharts = () => { pc(); F3.positionSlicers(); }; }
 statusInfo = h('span', { class: 'selstats' });
@@ -913,4 +936,4 @@ shell.start();
 // Al cambiar el idioma, las fórmulas y errores se vuelven a mostrar en el idioma nuevo
 onLang(() => { grid.invalidate(); grid.draw(); refresh(); });
 
-window.__calcula = { X1, X2, RV, act, mountCharts, wb, grid, onCommand, emptyBook, afterLoad, buildPrint, refresh, F, F3, Q, CE, DT, AN, GR, charts: () => charts, editChart, chartOption };
+window.__calcula = { X1, X2, RV, XD, act, mountCharts, wb, grid, onCommand, emptyBook, afterLoad, buildPrint, refresh, F, F3, Q, CE, DT, AN, GR, charts: () => charts, editChart, chartOption };

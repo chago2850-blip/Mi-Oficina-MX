@@ -271,7 +271,7 @@ export function workbookStats() {
   const sum = (fn) => wb.sheets.reduce((a, sh) => a + fn(sh), 0);
   const rows = [
     ['Hoja actual', s.name, ''], ['Final de la hoja', u.empty ? '—' : addr(u.r2, u.c2), ''], ['Celdas con datos', cur.cells, all.cells], ['Fórmulas', cur.f, all.f],
-    ['Tablas', (s.tables || []).length, sum((sh) => (sh.tables || []).length)], ['Tablas dinámicas', s.pivot ? 1 : 0, sum((sh) => (sh.pivot ? 1 : 0))], ['Gráficos', s.charts.length, sum((sh) => sh.charts.length)],
+    ['Tablas', (s.x3?.tables || []).length, sum((sh) => (sh.x3?.tables || []).length)], ['Tablas dinámicas', s.pivot ? 1 : 0, sum((sh) => (sh.pivot ? 1 : 0))], ['Gráficos', s.charts.length, sum((sh) => sh.charts.length)],
     ['Imágenes, formas y cuadros de texto', (s.x3?.shapes || []).length, sum((sh) => (sh.x3?.shapes || []).length)], ['Notas', s.notes.size, sum((sh) => sh.notes.size)], ['Comentarios', comments(s).length, sum((sh) => (sh.x3?.comments || []).length)],
     ['Hojas', '', wb.sheets.length], ['Nombres definidos', '', (wb.names || []).length],
   ];

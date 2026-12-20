@@ -103,7 +103,7 @@ export function cfMenu() {
     '-', { label: 'Borrar reglas de la selección', icon: 'clear', run: () => clearRules(true) }, { label: 'Borrar reglas de toda la hoja', icon: 'trash', run: () => clearRules(false) }, { label: 'Administrar reglas…', icon: 'layout', run: manageRules },
   ];
 }
-function clearRules(onlySel) {
+export function clearRules(onlySel) {
   const s = C.wb.sheet; const g = C.sel();
   C.act('Borrar reglas', () => { s.cf = onlySel ? (s.cf || []).filter((r) => { const rg = parseRange(r.range); return !(rg && rg.r1 <= g.r2 && rg.r2 >= g.r1 && rg.c1 <= g.c2 && rg.c2 >= g.c1); }) : []; }, { hf: false });
 }

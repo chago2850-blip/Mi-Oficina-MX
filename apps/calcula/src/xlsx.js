@@ -14,7 +14,7 @@ const XLFN = new Set(('XLOOKUP XMATCH SORTBY UNIQUE SEQUENCE RANDARRAY LET LAMBD
 const XLWS = new Set(['FILTER', 'SORT']);
 export function xlfn(f) { return f.split(/("(?:[^"]|"")*")/).map((p, i) => (i % 2 ? p : p.replace(/(?<![\w.])([A-Z][A-Z0-9.]*)(\s*\()/g, (m, n, b) => (XLWS.has(n) ? `_xlfn._xlws.${n}${b}` : XLFN.has(n) ? `_xlfn.${n}${b}` : m)).replace(/([,(]\s*)(SUM|AVERAGE|COUNT|COUNTA|MAX|MIN|PRODUCT|MEDIAN|STDEV\.S|VAR\.S|PERCENTOF|ARRAYTOTEXT)(\s*[,)])/g, (m, a, n, b) => `${a}_xleta.${n}${b}`))).join(''); }
 export const unxlfn = (f) => String(f).replace(/_xlfn\._xlws\.|_xlfn\.|_xlws\.|_xleta\./g, '');
-const X22_KEYS = ['view', 'hiddenCols', 'breaks', 'shapes', 'comments', 'checkboxes', 'customViews', 'tableDesign', 'timelines', 'background'];
+const X22_KEYS = ['view', 'hiddenCols', 'breaks', 'shapes', 'comments', 'checkboxes', 'customViews', 'tables', 'timelines', 'background'];
 const HF_TOK = [['{pagina}', '&P'], ['{paginas}', '&N'], ['{fecha}', '&D'], ['{hora}', '&T'], ['{archivo}', '&F'], ['{hoja}', '&A'], ['{ruta}', '&Z']];
 function hfCode(p) { const enc = (x) => HF_TOK.reduce((s, [a, b]) => s.split(a).join(b), String(x || '').replace(/&/g, '&&')); return `${p.l ? `&L${enc(p.l)}` : ''}${p.c ? `&C${enc(p.c)}` : ''}${p.r ? `&R${enc(p.r)}` : ''}`; }
 function hfParse(code) {
