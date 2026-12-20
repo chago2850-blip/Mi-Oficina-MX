@@ -704,6 +704,7 @@ function reflectState() {
   if (inTable) TC.sync(); else if (TC.mode) TC.setMode(null);
   r.setContextual('picture', !!selImg);
   r.setContextual('chart', !!selImg?.classList.contains('chart'));
+  if (selImg?.classList.contains('chart')) r.setOn('chart3d', GX.modelOf(selImg)?.fx3d !== false);
 }
 
 // ------------------------------------------------------------------ insertar
@@ -1305,6 +1306,7 @@ async function onCommand(cmd, arg) {
     case 'cellMargins': return TC.cellMarginsDialog();
     case 'repeatHeader': return TC.toggleRepeatHeader();
     case 'tblDelete': case 'tblSelect': case 'autofit': return;
+    case 'chart3d': if (selImg?.classList.contains('chart')) shell.ribbon.setOn('chart3d', GX.toggle3d(selImg)); return;
     case 'sortTable': return TB.sortDialog();
     case 'tableFormula': return TB.formulaDialog();
     case 'recalc': TB.recalcAll(); return;
@@ -1586,6 +1588,7 @@ const TABS = [
     id: 'chart', label: 'Diseño de gráfico', contextual: true, groups: [
       { label: 'Tipo', items: [{ cmd: 'chartType', label: 'Cambiar tipo', icon: 'chart', size: 'lg', menu: () => GX.TYPES.map(([v, l]) => ({ label: l, icon: GX.modelOf(selImg)?.type === v ? 'check' : undefined, run: () => { const m = GX.modelOf(selImg); if (m) { m.type = v; GX.rerender(selImg, m); shell.markDirty(); } } })) }] },
       { label: 'Datos', items: [{ cmd: 'chartEdit', label: 'Editar datos', icon: 'table', size: 'lg' }, { cmd: 'chartSwap', label: 'Cambiar filas/columnas', icon: 'rotate', size: 'lg' }] },
+      { label: 'Estilo', items: [{ cmd: 'chart3d', label: 'Efecto 3D', icon: 'chart', size: 'lg' }] },
     ],
   }, {
     id: 'picture', label: 'Imagen', contextual: true, groups: [

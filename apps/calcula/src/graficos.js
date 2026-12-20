@@ -3,6 +3,7 @@
 // ejes, colores, series en filas o columnas) y líneas de tendencia con ecuación y R². Se guardan como
 // gráficos de verdad en .xlsx (DrawingML) y en .ods (objetos de gráfico de ODF), y se leen de vuelta
 // desde archivos de Excel y de LibreOffice. GPL-3.0
+import { apply3d, CAN_3D } from '../../shared/chart3d.js';
 import JSZip from 'jszip';
 import { h, t, tf, toast } from '../../shared/office.js';
 import { tabbed, field, numIn, sel, chk } from '../../shared/dialogs.js';
@@ -71,7 +72,11 @@ const fmt = (n) => (Math.abs(n) >= 1000 || Math.abs(n) < 0.01 ? n.toPrecision(4)
 const sg = (n) => (n < 0 ? `− ${fmt(-n)}` : `+ ${fmt(n)}`);
 
 // ================================================================ opción de ECharts
-export function buildOption(ch, d, { printing = false } = {}) {
+export function buildOption(ch, d, opts = {}) {
+  const o = buildOption2d(ch, d, opts);
+  return ch.fx3d !== false && CAN_3D.includes(ch.type || 'column') ? apply3d(o) : o;
+}
+function buildOption2d(ch, d, { printing = false } = {}) {
   const type = ch.type || 'column';
   const pal = PALETTE.map((c, i) => ch.colors?.[i] || c);
   const legendPos = ch.legend || (d.series.length > 1 || ['pie', 'doughnut'].includes(type) ? 'bottom' : 'none');
@@ -183,7 +188,7 @@ export async function chartDialog(ch, title, { resolve, seriesNames = [] } = {})
     { label: 'Tipo', body: h('div', { class: 'fx-grid' },
       field('Tipo de gráfico', sel('type', ch.type || 'column', CHART_TYPES)),
       field('Apilado', sel('stacked', ch.stacked || 'none', [['none', 'Normal'], ['stacked', 'Apilado'], ['percent', 'Apilado al 100 %']])),
-      chk('markers', 'Mostrar marcadores en las líneas', ch.markers !== false), chk('smooth', 'Líneas suavizadas', !!ch.smooth),
+      chk('fx3d', 'Efecto 3D (profundidad, luz y sombra)', ch.fx3d !== false), chk('markers', 'Mostrar marcadores en las líneas', ch.markers !== false), chk('smooth', 'Líneas suavizadas', !!ch.smooth),
       chk('scatterLines', 'Dispersión con líneas', !!ch.scatterLines), chk('fillRadar', 'Radar relleno', !!ch.fillRadar)) },
     { label: 'Datos', body: h('div', { class: 'fx-grid' },
       field('Intervalo de datos', h('input', { name: 'range', value: ch.range || '' }), 'wide'),
@@ -217,7 +222,7 @@ export async function chartDialog(ch, title, { resolve, seriesNames = [] } = {})
   const tri = (n) => (v(n) === 'auto' ? undefined : v(n) === '1');
   if (resolve && !resolve(v('range'))) { toast('Rango no válido', { error: true }); return null; }
   const out = {
-    type: v('type'), stacked: v('stacked') === 'none' ? undefined : v('stacked'), markers: v('markers') ? undefined : false, smooth: v('smooth') || undefined, scatterLines: v('scatterLines') || undefined, fillRadar: v('fillRadar') || undefined,
+    type: v('type'), fx3d: v('fx3d') ? undefined : false, stacked: v('stacked') === 'none' ? undefined : v('stacked'), markers: v('markers') ? undefined : false, smooth: v('smooth') || undefined, scatterLines: v('scatterLines') || undefined, fillRadar: v('fillRadar') || undefined,
     range: v('range'), byRows: v('byRows') === '1' || undefined, headers: tri('headers'), catCol: tri('catCol'),
     title: v('title'), subtitle: v('subtitle') || undefined, xTitle: v('xTitle') || undefined, yTitle: v('yTitle') || undefined, y2Title: v('y2Title') || undefined,
     legend: v('legend') === 'auto' ? undefined : v('legend'), labels: v('labels') === 'none' ? undefined : v('labels'),
@@ -254,7 +259,9 @@ export function chartSpaceXml(ch, L, sheetName) {
   const grouping = ch.stacked === 'percent' ? 'percentStacked' : ch.stacked === 'stacked' ? 'stacked' : null;
   const axIds = (a, b) => `<c:axId val="${a}"/><c:axId val="${b}"/>`;
   const sec = new Set(ch.secondary || []);
-  let plot = ''; let axes = '';
+  let plot = ''; let axes = ''; let view3d = '';
+  // columnas y barras 3D: solo sin series en eje secundario ni combinadas con líneas (Excel no las mezcla)
+  const is3d = ch.fx3d !== false && (type === 'column' || type === 'bar') && !(ch.secondary || []).length;
   const catAx = (id, cross, pos = 'b', del = 0, title = ch.xTitle) => `<c:catAx><c:axId val="${id}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="${del}"/><c:axPos val="${pos}"/>${title ? richTitle(title, 1000) : ''}<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="${cross}"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>`;
   const valAx = (id, cross, pos = 'l', { title = ch.yTitle, grid = ch.grid !== false, crosses = 'autoZero', del = 0, min = ch.yMin, max = ch.yMax, log = ch.logScale } = {}) => `<c:valAx><c:axId val="${id}"/><c:scaling>${log ? '<c:logBase val="10"/>' : ''}<c:orientation val="minMax"/>${max != null ? `<c:max val="${max}"/>` : ''}${min != null ? `<c:min val="${min}"/>` : ''}</c:scaling><c:delete val="${del}"/><c:axPos val="${pos}"/>${grid ? '<c:majorGridlines/>' : ''}${ch.minorGrid ? '<c:minorGridlines/>' : ''}${title ? richTitle(title, 1000) : ''}<c:numFmt formatCode="${ch.stacked === 'percent' ? '0%' : 'General'}" sourceLinked="${ch.stacked === 'percent' ? 0 : 1}"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="${cross}"/><c:crosses val="${crosses}"/><c:crossBetween val="between"/></c:valAx>`;
   const sers = L.series;
@@ -269,7 +276,9 @@ export function chartSpaceXml(ch, L, sheetName) {
   if (type === 'pie' || type === 'doughnut') {
     const s = sers[0]; if (!s) return null;
     const pts = L.cats.map((_, i) => `<c:dPt><c:idx val="${i}"/><c:bubble3D val="0"/>${solid(pal[i % pal.length])}</c:dPt>`).join('');
-    plot = `<c:${type === 'pie' ? 'pieChart' : 'doughnutChart'}><c:varyColors val="1"/><c:ser><c:idx val="0"/><c:order val="0"/>${tx(s)}${pts}${dLbls || (ch.labels === 'none' ? '' : '<c:dLbls><c:showLegendKey val="0"/><c:showVal val="0"/><c:showCatName val="1"/><c:showSerName val="0"/><c:showPercent val="1"/><c:showBubbleSize val="0"/></c:dLbls>')}${cat}${val(s)}</c:ser><c:firstSliceAng val="0"/>${type === 'doughnut' ? '<c:holeSize val="55"/>' : ''}</c:${type === 'pie' ? 'pieChart' : 'doughnutChart'}>`;
+    const pie3 = type === 'pie' && ch.fx3d !== false;
+    if (pie3) view3d = '<c:view3D><c:rotX val="30"/><c:rotY val="0"/><c:rAngAx val="0"/></c:view3D>';
+    plot = `<c:${pie3 ? 'pie3DChart' : type === 'pie' ? 'pieChart' : 'doughnutChart'}><c:varyColors val="1"/><c:ser><c:idx val="0"/><c:order val="0"/>${tx(s)}${pts}${dLbls || (ch.labels === 'none' ? '' : '<c:dLbls><c:showLegendKey val="0"/><c:showVal val="0"/><c:showCatName val="1"/><c:showSerName val="0"/><c:showPercent val="1"/><c:showBubbleSize val="0"/></c:dLbls>')}${cat}${val(s)}</c:ser>${pie3 ? '' : '<c:firstSliceAng val="0"/>'}${type === 'doughnut' ? '<c:holeSize val="55"/>' : ''}</c:${pie3 ? 'pie3DChart' : type === 'pie' ? 'pieChart' : 'doughnutChart'}>`;
   } else if (type === 'scatter' || type === 'bubble') {
     const xs = sers[0]; const ys = type === 'bubble' ? sers.slice(1, 2) : sers.slice(1);
     plot = type === 'bubble'
@@ -287,18 +296,20 @@ export function chartSpaceXml(ch, L, sheetName) {
     const chartOf = (kind, list, ids) => {
       if (!list?.length) return '';
       const body = list.map(([s, k]) => serXml(s, k, kind)).join('');
+      if (kind === 'bar' && is3d) return `<c:bar3DChart><c:barDir val="${type === 'bar' ? 'bar' : 'col'}"/><c:grouping val="${grouping || 'clustered'}"/><c:varyColors val="0"/>${body}<c:gapWidth val="80"/><c:shape val="box"/>${axIds(...ids)}<c:axId val="0"/></c:bar3DChart>`;
       if (kind === 'bar') return `<c:barChart><c:barDir val="${type === 'bar' ? 'bar' : 'col'}"/><c:grouping val="${grouping || 'clustered'}"/><c:varyColors val="0"/>${body}<c:gapWidth val="80"/>${grouping ? '<c:overlap val="100"/>' : ''}${axIds(...ids)}</c:barChart>`;
       if (kind === 'line') return `<c:lineChart><c:grouping val="${type === 'combo' ? 'standard' : grouping || 'standard'}"/><c:varyColors val="0"/>${body}<c:marker val="1"/>${axIds(...ids)}</c:lineChart>`;
       return `<c:areaChart><c:grouping val="${grouping || 'standard'}"/><c:varyColors val="0"/>${body}${axIds(...ids)}</c:areaChart>`;
     };
     plot = ['bar', 'line', 'area'].map((kd) => chartOf(kd, groups.primary[kd], [500, 501])).join('') + ['bar', 'line', 'area'].map((kd) => chartOf(kd, groups.secondary[kd], [502, 503])).join('');
     axes = catAx(500, 501, type === 'bar' ? 'l' : 'b') + valAx(501, 500, type === 'bar' ? 'b' : 'l');
+    if (is3d) view3d = `<c:view3D><c:rotX val="15"/><c:rotY val="20"/><c:depthPercent val="100"/><c:rAngAx val="1"/></c:view3D><c:floor><c:thickness val="0"/></c:floor><c:sideWall><c:thickness val="0"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr></c:sideWall><c:backWall><c:thickness val="0"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr></c:backWall>`;
     if (sec.size && type !== 'bar') axes += catAx(502, 503, 'b', 1, '') + valAx(503, 502, 'r', { title: ch.y2Title, grid: false, crosses: 'max', min: undefined, max: undefined, log: false });
     void isBar;
   }
   const legend = (ch.legend || (sers.length > 1 || type === 'pie' || type === 'doughnut' ? 'bottom' : 'none'));
   const lpos = { bottom: 'b', top: 't', right: 'r', left: 'l' }[legend];
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<c:chartSpace ${C_NS}><c:roundedCorners val="0"/><c:chart>${ch.title ? richTitle(ch.title) : ''}<c:autoTitleDeleted val="${ch.title ? 0 : 1}"/><c:plotArea><c:layout/>${plot}${axes}</c:plotArea>${lpos ? `<c:legend><c:legendPos val="${lpos}"/><c:overlay val="0"/></c:legend>` : ''}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr></c:chartSpace>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<c:chartSpace ${C_NS}><c:roundedCorners val="0"/><c:chart>${ch.title ? richTitle(ch.title) : ''}<c:autoTitleDeleted val="${ch.title ? 0 : 1}"/>${view3d}<c:plotArea><c:layout/>${plot}${axes}</c:plotArea>${lpos ? `<c:legend><c:legendPos val="${lpos}"/><c:overlay val="0"/></c:legend>` : ''}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr></c:chartSpace>`;
 }
 // celda (fila/col y desplazamiento en EMU) para una posición en píxeles
 function cellAt(sheet, px, py) {
@@ -373,6 +384,8 @@ function chartFromXml(xml) {
   let type = TYPE_FROM_X(plotArea, plots[0]); if (!type) return null;
   const kinds = plots.map((p) => TYPE_FROM_X(plotArea, p));
   const ch = { type };
+  // el efecto 3D se guarda en columnas, barras y circulares (bar3DChart, pie3DChart)
+  if (/^(barChart|pieChart)$/.test(plots[0].localName)) ch.fx3d = false;
   if (kinds.includes('column') && kinds.includes('line')) ch.type = type = 'combo';
   const grouping = plots[0].getElementsByTagNameNS(CNS, 'grouping')[0]?.getAttribute('val');
   if (grouping === 'stacked') ch.stacked = 'stacked'; if (grouping === 'percentStacked') ch.stacked = 'percent';

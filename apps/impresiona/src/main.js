@@ -510,10 +510,11 @@ async function chartDialog(o) {
   const type = h('select', { name: 'type' }, ...CHART_TYPES.map(([v, l]) => h('option', { value: v, selected: v === (o?.chartType || 'column') ? true : null }, t(l))));
   const title = h('input', { name: 'title', value: o?.title || '' });
   const labels = h('input', { type: 'checkbox', name: 'labels', checked: o?.labels ? true : null });
+  const fx3d = h('input', { type: 'checkbox', name: 'fx3d', checked: o?.fx3d !== false ? true : null });
   const legend = h('select', { name: 'legend' }, ...[['auto', 'Automática'], ['on', 'Mostrar'], ['off', 'Ocultar']].map(([v, l]) => h('option', { value: v, selected: v === (o?.legend === true ? 'on' : o?.legend === false ? 'off' : 'auto') ? true : null }, t(l))));
   const g = dataGrid(m);
   const prev = h('div', { class: 'gx-prev' });
-  const spec = () => ({ chartType: type.value, title: title.value, labels: labels.checked || undefined, legend: legend.value === 'on' ? true : legend.value === 'off' ? false : undefined, data: { cats: m.cats, series: m.series } });
+  const spec = () => ({ chartType: type.value, title: title.value, labels: labels.checked || undefined, fx3d: fx3d.checked ? undefined : false, legend: legend.value === 'on' ? true : legend.value === 'off' ? false : undefined, data: { cats: m.cats, series: m.series } });
   const refresh = () => { g.read(); prev.innerHTML = chartSvg(spec(), theme(), 330, 210); };
   const btn = (label, fn) => h('button', { class: 'btn', type: 'button', onclick: () => { g.read(); fn(); g.build(); refresh(); } }, t(label));
   const tools = h('div', { class: 'gx-tools' },
@@ -523,7 +524,7 @@ async function chartDialog(o) {
     btn('Quitar serie', () => { if (m.series.length > 1) m.series.pop(); }),
     btn('Cambiar filas y columnas', () => { const cats = m.series.map((sr) => sr.name); const series = m.cats.map((c, i) => ({ name: c, values: m.series.map((sr) => sr.values[i]) })); m.cats = cats; m.series = series; }));
   const body = h('div', { class: 'gx-dlg', oninput: refresh, onchange: refresh },
-    h('div', { class: 'gx-row' }, h('label', { class: 'field' }, h('span', {}, t('Tipo de gráfico')), type), h('label', { class: 'field' }, h('span', {}, t('Título del gráfico')), title), h('label', { class: 'field' }, h('span', {}, t('Leyenda')), legend), h('label', { class: 'chk' }, labels, h('span', {}, t('Etiquetas de datos')))),
+    h('div', { class: 'gx-row' }, h('label', { class: 'field' }, h('span', {}, t('Tipo de gráfico')), type), h('label', { class: 'field' }, h('span', {}, t('Título del gráfico')), title), h('label', { class: 'field' }, h('span', {}, t('Leyenda')), legend), h('label', { class: 'chk' }, labels, h('span', {}, t('Etiquetas de datos'))), h('label', { class: 'chk' }, fx3d, h('span', {}, t('Efecto 3D')))),
     h('div', { class: 'gx-main' }, h('div', { class: 'gx-data' }, h('p', { class: 'gx-hint' }, t('Escriba o pegue los datos: la primera fila son los nombres de las series y la primera columna, las categorías. En Dispersión (XY), la primera serie son los valores de X.')), h('div', { class: 'gx-scroll' }, g.el), tools), prev));
   refresh();
   const ok = await modal({ title: t(o ? 'Editar datos del gráfico' : 'Insertar gráfico'), body, width: '900px', buttons: [{ label: 'Cancelar', value: null }, { label: o ? 'Aceptar' : 'Insertar', value: true, primary: true }] });
@@ -532,8 +533,8 @@ async function chartDialog(o) {
   if (!m.series.length || !m.cats.length) { toast('El gráfico no tiene datos.'); return null; }
   return spec();
 }
-async function addChartUI() { const v = await chartDialog(null); if (v) { const o = insertChart({ type: v.chartType, title: v.title, data: v.data }); commit('Gráfico', () => { const x = objById(o.id); if (v.labels) x.labels = true; if (v.legend != null) x.legend = v.legend; }); } }
-async function editChart(o) { const v = await chartDialog(o); if (!v) return; commit('Editar gráfico', () => { const x = objById(o.id); x.chartType = v.chartType; x.title = v.title; x.data = clone(v.data); if (v.labels) x.labels = true; else delete x.labels; if (v.legend != null) x.legend = v.legend; else delete x.legend; }); }
+async function addChartUI() { const v = await chartDialog(null); if (v) { const o = insertChart({ type: v.chartType, title: v.title, data: v.data }); commit('Gráfico', () => { const x = objById(o.id); if (v.labels) x.labels = true; if (v.legend != null) x.legend = v.legend; if (v.fx3d === false) x.fx3d = false; }); } }
+async function editChart(o) { const v = await chartDialog(o); if (!v) return; commit('Editar gráfico', () => { const x = objById(o.id); x.chartType = v.chartType; x.title = v.title; x.data = clone(v.data); if (v.labels) x.labels = true; else delete x.labels; if (v.legend != null) x.legend = v.legend; else delete x.legend; if (v.fx3d === false) x.fx3d = false; else delete x.fx3d; }); }
 
 // ------------------------------------------------------------------ patrón de diapositivas
 function toggleMaster(on = !masterMode) {
