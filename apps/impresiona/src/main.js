@@ -1,6 +1,7 @@
 // Impresiona — presentaciones de Mi Oficina MX. GPL-3.0-or-later
 import { OfficeShell, h, $, $$, icon, toast, modal, form, dropdown, closeDropdown, esc, api, colorPicker, t, localizeHtml } from '../../shared/office.js';
 import { THEMES, LAYOUTS, themeById, themeOf, layoutObjects, PLACEHOLDER } from './themes.js';
+import { PRO_TEMPLATES, isPro, proThumb, buildPro } from './plantillas.js';
 import { readPptx, writePptx } from './pptx.js';
 import { readCoreProps } from '../../shared/coreprops.js';
 import { CHART_TYPES, parseChartData, chartDataText, chartSvg } from './charts.js';
@@ -816,7 +817,11 @@ function makePres(tpl) {
   pres = p;
   const S = (layout, texts = [], extra = {}) => { const s = newSlide(layout); const ph = s.objects.filter((o) => o.role); texts.forEach((t, k) => { if (ph[k]) ph[k].html = t; }); return Object.assign(s, extra); };
   const ul = (...items) => `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
-  if (tpl === 'negocio') {
+  if (isPro(tpl)) {
+    p.theme = PRO_TEMPLATES.find((x) => x.id === tpl).theme;
+    const r = buildPro(tpl, { S, uid, W: p.size.w, H: p.size.h, theme: (id) => THEMES.find((x) => x.id === id) || THEMES[0] });
+    p.theme = r.theme; p.slides = r.slides;
+  } else if (tpl === 'negocio') {
     p.slides = [
       S('title', ['Plan de negocio 2027', 'Tu empresa · Acapulco, Guerrero'], { transition: { type: 'fade', dur: 0.8 } }),
       S('content', ['El problema', ul('Qué necesidad no está resuelta', 'A quién le afecta y cuánto le cuesta', 'Por qué ahora es el momento')], { transition: { type: 'push', dur: 0.6 } }),
@@ -856,6 +861,7 @@ const adapter = {
     { id: 'negocio', name: 'Plan de negocio', thumb: tplThumb('linear-gradient(135deg,#1F2337,#151827)', '#fff', '#FFB547') },
     { id: 'clase', name: 'Clase', thumb: tplThumb('#F0FAF6', '#0A4A3A', '#0E9C74') },
     { id: 'proyecto', name: 'Avance de proyecto', thumb: tplThumb('linear-gradient(135deg,#5B48E8,#2A1C8F)', '#fff', '#FFD38A') },
+    ...PRO_TEMPLATES.map((x) => ({ id: x.id, name: x.name, thumb: proThumb(x.id) })),
   ],
   exportFormats: [{ ext: 'pptx', ic: 'slides', label: 'Presentación de PowerPoint (.pptx)', desc: 'Para abrir en otros programas de presentaciones.' }, { ext: 'odp', ic: 'slides', label: 'Presentación ODF (.odp)', desc: 'Formato abierto, compatible con LibreOffice Impress.' }, { ic: 'image', label: 'Imágenes PNG', desc: 'Una imagen por diapositiva, para redes sociales o documentos.', run: () => { shell.hideBackstage(); exportImages(); } }, { ic: 'link', label: 'Página web (.html)', desc: 'Un solo archivo que se abre en cualquier navegador, con índice, notas y navegación con el teclado.', run: () => { shell.hideBackstage(); NV.exportHtml(); } }],
   async newDoc(tpl) { makePres(tpl); cur = 0; selected.clear(); editing = null; undoStack.length = 0; redoStack.length = 0; fitMode = true; renderAll(); },

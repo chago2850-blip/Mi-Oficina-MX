@@ -23,6 +23,7 @@ export const PRESETS = {
 export const PRESET_NAMES = [['tema', 'Tema'], ['sinestilo', 'Sin estilo'], ['gris', 'Gris'], ['azul', 'Azul'], ['verde', 'Verde'], ['naranja', 'Naranja'], ['morado', 'Morado']];
 export const opts = (o) => ({ preset: 'tema', header: true, banded: false, firstCol: false, lastRow: false, ...(o.tbl || {}) });
 const tint = (hex, k) => { const n = (i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - k) + 255 * k); return /^#[0-9a-f]{6}$/i.test(hex || '') ? `#${[1, 3, 5].map((i) => n(i).toString(16).padStart(2, '0')).join('')}` : '#EEEEEE'; };
+const lum = (hex) => { const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
 // aspecto final de una celda (estilo de la tabla + formato propio de la celda)
 export function cellLook(o, r, c, th) {
   const T = opts(o); const R = o.rows.length; const cell = o.rows[r][c] || {};
@@ -34,7 +35,10 @@ export function cellLook(o, r, c, th) {
   if (T.firstCol && c === 0 && !isHead) bold = true;
   if (T.lastRow && r === R - 1 && R > 1) { bold = true; borderTop = `2px solid ${P.head && P.head !== 'transparent' ? P.head : '#555'}`; }
   if (bg === 'transparent') bg = '';
-  return { bg: cell.bg || bg, color: cell.color || color, bold: cell.bold != null ? !!cell.bold : bold, align: cell.align || '', border: P.border, borderTop };
+  // texto legible sobre el relleno (p. ej. bandas claras en un tema oscuro)
+  const fill = cell.bg || bg;
+  if (!color && fill && /^#[0-9a-f]{6}$/i.test(fill)) { const L = lum(fill); const tl = lum(th?.text || '#3A3F52'); if (Math.abs(L - tl) < 0.45) color = L > 0.5 ? '#1D2030' : '#FFFFFF'; }
+  return { bg: fill, color: cell.color || color, bold: cell.bold != null ? !!cell.bold : bold, align: cell.align || '', border: P.border, borderTop };
 }
 
 // ---------------------------------------------------------------- modelo de celdas combinadas
