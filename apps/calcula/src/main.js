@@ -16,6 +16,8 @@ import * as DT from './datos.js';
 import * as AN from './analisis.js';
 import * as GR from './graficos.js';
 import * as X1 from './excel1.js';
+import * as X2 from './excel2.js';
+import * as RV from './revisar.js';
 import { FONT_NAMES, onFontsReady, SYSTEM_FONTS, onSystemFonts, addFontOptions } from '../../shared/fuentes.js';
 
 const wb = new Workbook();
@@ -430,58 +432,7 @@ async function editChart(ch) {
 }
 
 // ------------------------------------------------------------------ impresión: tabla HTML con el área usada
-function buildPrint() {
-  const root = $('#printRoot'); root.replaceChildren();
-  const s = wb.sheet, u = wb.usedRange();
-  const p = grid.prefix();
-  const ps = s.pageSetup || {};
-  const area = s.printArea ? parseRange(s.printArea) : null;
-  let minR = area ? area.r1 : 0, minC = area ? area.c1 : 0;
-  let maxR = area ? area.r2 : u.r2, maxC = area ? area.c2 : u.c2;
-  if (!area) for (const ch of s.charts) { maxC = Math.max(maxC, grid.bsearch(p.cx, ch.x + ch.w)); maxR = Math.max(maxR, grid.bsearch(p.ry, ch.y + ch.h)); }
-  const titleR = /^(\d+):(\d+)$/.exec(ps.titleRows || '');
-  const table = h('table', { class: 'ptable' });
-  if (ps.gridlines === false) table.classList.add('nogrid');
-  const cg = h('colgroup'); for (let c = minC; c <= maxC; c++) cg.append(h('col', { style: { width: `${s.cw(c)}px` } }));
-  table.append(cg);
-  const covered = new Set();
-  const thead = h('thead'); const tbody = h('tbody'); table.append(thead, tbody);
-  for (let r = minR; r <= maxR; r++) {
-    if (s.hiddenRows.has(r)) continue;
-    const tr = h('tr', { style: { height: `${s.rh(r)}px` } });
-    for (let c = minC; c <= maxC; c++) {
-      if (covered.has(`${r},${c}`)) continue;
-      const m = s.mergeAt(r, c);
-      const st = grid.eff(r, c) || {};
-      const d = wb.display(r, c);
-      const td = h('td', {}, d.text);
-      if (st.bar) td.style.backgroundImage = `linear-gradient(90deg, ${st.bar.color} ${Math.round(st.bar.pct * 100)}%, transparent ${Math.round(st.bar.pct * 100)}%)`;
-      if (m) { td.rowSpan = m.r2 - m.r1 + 1; td.colSpan = m.c2 - m.c1 + 1; for (let rr = m.r1; rr <= m.r2; rr++) for (let cc = m.c1; cc <= m.c2; cc++) covered.add(`${rr},${cc}`); }
-      Object.assign(td.style, {
-        fontWeight: st.b ? '700' : '', fontStyle: st.i ? 'italic' : '', textDecoration: [st.u && 'underline', st.s && 'line-through'].filter(Boolean).join(' '),
-        color: d.error ? '#C62828' : (d.color || st.color || ''), background: st.bg || '', textAlign: st.align || d.align || 'left', verticalAlign: { top: 'top', middle: 'middle' }[st.valign] || 'bottom',
-        fontSize: `${st.size || 11}pt`, fontFamily: st.font ? `"${st.font}", Carlito, sans-serif` : '', whiteSpace: st.wrap ? 'pre-wrap' : 'nowrap',
-        borderTop: st.border?.t ? `1px solid ${st.border.t}` : '', borderBottom: st.border?.b ? `1px solid ${st.border.b}` : '', borderLeft: st.border?.l ? `1px solid ${st.border.l}` : '', borderRight: st.border?.r ? `1px solid ${st.border.r}` : '',
-      });
-      tr.append(td);
-    }
-    (titleR && r >= Number(titleR[1]) - 1 && r <= Number(titleR[2]) - 1 ? thead : tbody).append(tr);
-  }
-  const wrap = h('div', { class: 'pwrap' }, table);
-  for (const ch of s.charts) { const inst = charts.get(ch.id); if (!inst) continue; wrap.append(h('img', { src: inst.getDataURL({ pixelRatio: 2, backgroundColor: '#fff' }), style: { position: 'absolute', left: `${ch.x}px`, top: `${ch.y}px`, width: `${ch.w}px`, height: `${ch.h}px` } })); }
-  root.append(h('div', { class: 'ptitle' }, `${shell.doc.name.replace(/\.[^.]+$/, '')} — ${s.name}`), wrap);
-  const totalW = p.cx[maxC + 1] - p.cx[minC];
-  const land = ps.orientation === 'landscape' || (ps.orientation !== 'portrait' && totalW > 760);
-  root.dataset.landscape = land ? '1' : '';
-  const pageW = (land ? 11 : 8.5) * 96 - 2 * 45, pageH = (land ? 8.5 : 11) * 96 - 2 * 57 - 30;
-  if (ps.fit === 'width' || ps.fit === 'page') {
-    const tableH = p.ry[maxR + 1] - p.ry[minR];
-    const k = Math.min(1, pageW / totalW, ps.fit === 'page' ? pageH / tableH : 1);
-    wrap.style.zoom = String(k);
-  }
-  let style = $('#pagestyle'); if (!style) { style = h('style', { id: 'pagestyle' }); document.head.append(style); }
-  style.textContent = `@page { size: letter ${land ? 'landscape' : 'portrait'}; margin: 1.5cm 1.2cm; }`;
-}
+function buildPrint() { return X2.buildPrint(); }
 
 // ------------------------------------------------------------------ adaptador
 function emptyBook(tpl) {
@@ -559,6 +510,7 @@ const adapter = {
     if (f.ext === 'ods') { const r = await readOds(wb, f.bytes); await GR.readOdsCharts(f.bytes, wb); afterLoad(); return { ...r, props: await odsProps(f.bytes) }; }
     const r = await readXlsx(wb, f.bytes);
     await GR.readXlsxCharts(f.bytes, wb);
+    await X2.readXlsxShapes(f.bytes, wb);
     afterLoad();
     return r;
   },
@@ -566,14 +518,14 @@ const adapter = {
     if (ext === 'csv') return toCsv(wb);
     const layoutOf = (ch, sh) => chartLayout(ch, sh);
     if (ext === 'ods') return GR.addOdsCharts(await writeOds(wb, shell.docProps()), wb, layoutOf);
-    const bytes = await GR.addXlsxCharts(await writeXlsx(wb, shell.docProps()), wb, layoutOf);
+    const bytes = await GR.addXlsxCharts(await writeXlsx(wb, shell.docProps()), wb, layoutOf, X2.xlsxShapeParts);
     if (ext === 'xlsm' && wb.vba) return injectVba(bytes, wb.vba);
     return bytes;
   },
   snapshot() { return JSON.stringify(wb.toJSON()); },
   async restore(str) { wb.fromJSON(JSON.parse(str)); afterLoad(); },
   isPristine() { return !shell.doc.dirty && wb.sheets.length === 1 && wb.usedRange().empty; },
-  pdfOptions() { return { landscape: !!$('#printRoot').dataset.landscape, pageSize: 'Letter' }; },
+  pdfOptions() { return { landscape: false, pageSize: 'Letter' }; },
   beforePrint() { buildPrint(); },
   afterPrint() { $('#printRoot').replaceChildren(); },
   focus() { grid?.canvas.focus(); },
@@ -703,6 +655,17 @@ async function onCommand(cmd, arg) {
     case 'defineName': return F.defineName();
     case 'nameManager': return F.manageNames();
     case 'note': return F.noteDialog();
+    case 'spelling': return RV.spelling();
+    case 'thesaurus': return RV.thesaurus();
+    case 'translate': return RV.translate();
+    case 'a11yCheck': return RV.accessibilityDialog();
+    case 'workbookStats': return RV.workbookStats();
+    case 'newComment': return RV.newComment();
+    case 'deleteComment': return RV.deleteCellComment();
+    case 'prevComment': return RV.navComment(-1);
+    case 'nextComment': return RV.navComment(1);
+    case 'showComments': return RV.showComments();
+    case 'showNotes': return RV.toggleAllNotes();
     case 'deleteNote': return F.setNote(grid.sel.r, grid.sel.c, '');
     case 'protect': return F.protectDialog();
     case 'protectBook': return F.protectBook();
@@ -726,7 +689,23 @@ async function onCommand(cmd, arg) {
     case 'sparklineCol': return F3.sparklineDialog('column');
     case 'sparklineWin': return F3.sparklineDialog('winloss');
     case 'refreshPivot': return F.refreshPivot();
-    case 'pageSetup': return F.pageSetupDialog();
+    case 'pageSetup': return X2.pageSetupDialog(Number(arg) || 0);
+    case 'printTitles': return X2.printTitlesDialog();
+    case 'headerFooter': return X2.headerFooterDialog();
+    case 'scaleDialog': return X2.scaleDialog();
+    case 'background': return X2.setBackground(false);
+    case 'clearBackground': return X2.setBackground(true);
+    case 'insertImage': return X2.insertImage();
+    case 'insertIcon': return X2.insertIcon();
+    case 'insertTextBox': return X2.insertShape('textbox');
+    case 'insertWordArt': return X2.insertWordArt();
+    case 'insertShape': return X2.insertShape(arg || 'rect');
+    case 'insertCheckbox': return X2.insertCheckbox();
+    case 'removeCheckbox': return X2.removeCheckbox();
+    case 'shapeFormat': return X2.formatShape();
+    case 'viewPageLayout': return X1.setViewMode('layout');
+    case 'gridPrint': act('Imprimir cuadrícula', () => { wb.sheet.pageSetup = { ...(wb.sheet.pageSetup || {}), gridlines: wb.sheet.pageSetup?.gridlines === false }; }, { hf: false }); X2.refreshLayout(); return;
+    case 'headingsPrint': act('Imprimir encabezados', () => { wb.sheet.pageSetup = { ...(wb.sheet.pageSetup || {}), printHeadings: !wb.sheet.pageSetup?.printHeadings || undefined }; }, { hf: false }); X2.refreshLayout(); return;
     case 'printArea': return F.setPrintArea(false);
     case 'clearPrintArea': return F.setPrintArea(true);
     case 'orientPortrait': act('Orientación', () => { wb.sheet.pageSetup = { ...(wb.sheet.pageSetup || {}), orientation: 'portrait' }; }, { hf: false }); return;
@@ -842,6 +821,9 @@ const TABS = [
   ] },
   { id: 'insert', label: 'Insertar', groups: [
     { label: 'Tablas', items: [{ cmd: 'pivot', label: 'Tabla dinámica', icon: 'layout', size: 'lg' }, { cmd: 'tableStyle', label: 'Tabla', icon: 'table', size: 'lg', menu: () => F.tableStyleMenu() }] },
+    { label: 'Ilustraciones', items: [{ cmd: 'insertImage', label: 'Imágenes', icon: 'image', size: 'lg' }, { stack: [{ cmd: 'shapes', label: 'Formas', icon: 'rect', showLabel: true, menu: X2.shapesMenu }, { cmd: 'insertIcon', label: 'Iconos', icon: 'icons', showLabel: true }, { cmd: 'shapeFormat', label: 'Formato de forma', icon: 'brush', showLabel: true, menu: X2.shapeFormatMenu }] }] },
+    { label: 'Texto', items: [{ cmd: 'insertTextBox', label: 'Cuadro de texto', icon: 'textbox', size: 'lg' }, { cmd: 'insertWordArt', label: 'WordArt', icon: 'textFx', size: 'lg' }, { cmd: 'headerFooter', label: 'Encabezado y pie', icon: 'header', size: 'lg' }] },
+    { label: 'Controles', items: [{ cmd: 'insertCheckbox', label: 'Casilla', icon: 'check', size: 'lg', menu: () => [{ label: 'Insertar casilla', run: () => onCommand('insertCheckbox') }, { label: 'Quitar casillas', run: () => onCommand('removeCheckbox') }] }] },
     { label: 'Gráficos', items: [{ cmd: 'insertChart', label: 'Gráfico recomendado', icon: 'chart', size: 'lg' }, { cmd: 'charts', label: 'Todos los gráficos', icon: 'chartPie', size: 'lg', menu: chartMenu }] },
     { label: 'Minigráficos', items: [{ stack: [{ cmd: 'sparkline', label: 'Línea', icon: 'chartLine', showLabel: true }, { cmd: 'sparklineCol', label: 'Columna', icon: 'chart', showLabel: true }, { cmd: 'sparklineWin', label: 'Ganancia o pérdida', icon: 'decDec', showLabel: true }] }] },
     { label: 'Filtros', items: [{ cmd: 'slicer', label: 'Segmentación de datos', icon: 'filter', size: 'lg' }] },
@@ -850,7 +832,9 @@ const TABS = [
     { label: 'Hojas', items: [{ cmd: 'newSheet', label: 'Hoja nueva', icon: 'sheetAdd', size: 'lg' }] },
   ] },
   { id: 'page', label: 'Disposición de página', groups: [
-    { label: 'Configurar página', items: [{ cmd: 'orient', label: 'Orientación', icon: 'orientation', size: 'lg', menu: () => [{ label: 'Vertical', run: () => onCommand('orientPortrait') }, { label: 'Horizontal', run: () => onCommand('orientLandscape') }] }, { cmd: 'area', label: 'Área de impresión', icon: 'pageSetup', size: 'lg', menu: () => [{ label: 'Establecer con la selección', run: () => onCommand('printArea') }, { label: 'Borrar área de impresión', run: () => onCommand('clearPrintArea') }] }, { cmd: 'breaks', label: 'Saltos', icon: 'pageBreak', size: 'lg', menu: () => [{ label: 'Insertar salto de página', run: () => onCommand('insertPageBreak') }, { label: 'Quitar salto de página', run: () => onCommand('removePageBreak') }, { label: 'Restablecer todos los saltos de página', run: () => onCommand('resetPageBreaks') }] }, { cmd: 'fitWidth', label: 'Ajustar al ancho', icon: 'columns', size: 'lg' }, { cmd: 'pageSetup', label: 'Más opciones', icon: 'pageSetup', size: 'lg' }] },
+    { label: 'Configurar página', items: [{ cmd: 'margins', label: 'Márgenes', icon: 'margins', size: 'lg', menu: X2.marginsMenu }, { cmd: 'orient', label: 'Orientación', icon: 'orientation', size: 'lg', menu: () => [{ label: 'Vertical', run: () => onCommand('orientPortrait') }, { label: 'Horizontal', run: () => onCommand('orientLandscape') }] }, { cmd: 'paperSize', label: 'Tamaño', icon: 'pageSetup', size: 'lg', menu: X2.sizeMenu }, { cmd: 'area', label: 'Área de impresión', icon: 'pageSetup', size: 'lg', menu: () => [{ label: 'Establecer con la selección', run: () => onCommand('printArea') }, { label: 'Borrar área de impresión', run: () => onCommand('clearPrintArea') }] }, { cmd: 'breaks', label: 'Saltos', icon: 'pageBreak', size: 'lg', menu: () => [{ label: 'Insertar salto de página', run: () => onCommand('insertPageBreak') }, { label: 'Quitar salto de página', run: () => onCommand('removePageBreak') }, { label: 'Restablecer todos los saltos de página', run: () => onCommand('resetPageBreaks') }] }, { cmd: 'background', label: 'Fondo', icon: 'background', size: 'lg', menu: () => [{ label: 'Elegir imagen de fondo…', run: () => onCommand('background') }, { label: 'Eliminar fondo', run: () => onCommand('clearBackground') }] }, { cmd: 'printTitles', label: 'Imprimir títulos', icon: 'table', size: 'lg' }, { cmd: 'pageSetup', label: 'Más opciones', icon: 'pageSetup', size: 'lg' }] },
+    { label: 'Ajustar área de impresión', items: [{ stack: [{ cmd: 'fitW', label: 'Ancho', icon: 'columns', showLabel: true, menu: X2.scaleMenu('fitW') }, { cmd: 'fitH', label: 'Alto', icon: 'rowAdd', showLabel: true, menu: X2.scaleMenu('fitH') }, { cmd: 'scaleDialog', label: 'Escala', icon: 'zoomIn', showLabel: true }] }] },
+    { label: 'Opciones de la hoja', items: [{ stack: [{ cmd: 'viewGrid', label: 'Ver cuadrícula', icon: 'borders', showLabel: true }, { cmd: 'gridPrint', label: 'Imprimir cuadrícula', icon: 'print', showLabel: true }] }, { stack: [{ cmd: 'viewHeadings', label: 'Ver encabezados', icon: 'table', showLabel: true }, { cmd: 'headingsPrint', label: 'Imprimir encabezados', icon: 'print', showLabel: true }] }] },
   ] },
   { id: 'formulas', label: 'Fórmulas', groups: [
     { label: 'Biblioteca de funciones', items: [{ cmd: 'insertFunction', label: 'Insertar función', icon: 'func', size: 'lg' }, { cmd: 'autoSum', label: 'Autosuma', icon: 'sum', size: 'lg', menu: sumMenu },
@@ -871,11 +855,15 @@ const TABS = [
     { label: 'Exportar', items: [{ cmd: 'exportCsv', label: 'Guardar CSV', icon: 'words', size: 'lg' }, { cmd: 'exportOds', label: 'Guardar ODS', icon: 'sheet', size: 'lg' }] },
   ] },
   { id: 'review', label: 'Revisar', groups: [
-    { label: 'Notas', items: [{ cmd: 'note', label: 'Nueva nota', icon: 'comment', size: 'lg' }, { cmd: 'deleteNote', label: 'Eliminar nota', icon: 'trash', size: 'lg' }] },
+    { label: 'Revisión', items: [{ cmd: 'spelling', label: 'Ortografía', icon: 'spell', size: 'lg', kbd: 'F7' }, { stack: [{ cmd: 'thesaurus', label: 'Sinónimos', icon: 'thesaurus', showLabel: true, kbd: 'Mayús+F7' }, { cmd: 'workbookStats', label: 'Estadísticas del libro', icon: 'info', showLabel: true }] }] },
+    { label: 'Accesibilidad', items: [{ cmd: 'a11yCheck', label: 'Comprobar accesibilidad', icon: 'eye', size: 'lg' }] },
+    { label: 'Idioma', items: [{ cmd: 'translate', label: 'Traducir', icon: 'translate', size: 'lg' }] },
+    { label: 'Comentarios', items: [{ cmd: 'newComment', label: 'Nuevo comentario', icon: 'comment', size: 'lg', kbd: 'Ctrl+Alt+M' }, { stack: [{ cmd: 'deleteComment', label: 'Eliminar', icon: 'trash', showLabel: true }, { cmd: 'prevComment', label: 'Anterior', icon: 'olUp', showLabel: true }, { cmd: 'nextComment', label: 'Siguiente', icon: 'olDown', showLabel: true }] }, { cmd: 'showComments', label: 'Mostrar comentarios', icon: 'notes', size: 'lg' }] },
+    { label: 'Notas', items: [{ cmd: 'note', label: 'Nueva nota', icon: 'comment', size: 'lg' }, { stack: [{ cmd: 'deleteNote', label: 'Eliminar nota', icon: 'trash', showLabel: true }, { cmd: 'showNotes', label: 'Mostrar todas las notas', icon: 'eye', showLabel: true }] }] },
     { label: 'Proteger', items: [{ cmd: 'protect', label: 'Proteger hoja', icon: 'freeze', size: 'lg' }, { cmd: 'protectBook', label: 'Proteger libro', icon: 'sheet', size: 'lg' }, { cmd: 'unlockCells', label: 'Desbloquear celdas', icon: 'check', size: 'lg' }] },
   ] },
   { id: 'view', label: 'Vista', groups: [
-    { label: 'Vistas de libro', items: [{ cmd: 'viewNormal', label: 'Normal', icon: 'sheet', size: 'lg' }, { cmd: 'viewPageBreak', label: 'Ver salt. Página', icon: 'pageSetup', size: 'lg' }] },
+    { label: 'Vistas de libro', items: [{ cmd: 'viewNormal', label: 'Normal', icon: 'sheet', size: 'lg' }, { cmd: 'viewPageBreak', label: 'Ver salt. Página', icon: 'pageSetup', size: 'lg' }, { cmd: 'viewPageLayout', label: 'Diseño de página', icon: 'viewPrint', size: 'lg' }] },
     { label: 'Mostrar', items: [{ stack: [{ cmd: 'viewGrid', label: 'Líneas de cuadrícula', icon: 'borders', showLabel: true }, { cmd: 'viewFormulaBar', label: 'Barra de fórmulas', icon: 'func', showLabel: true }, { cmd: 'viewHeadings', label: 'Encabezados', icon: 'table', showLabel: true }] }] },
     { label: 'Zoom', items: [{ cmd: 'zoomDialog', label: 'Zoom', icon: 'zoomIn', size: 'lg' }, { cmd: 'zoomReset', label: '100 %', icon: 'zoomIn', size: 'lg' }, { cmd: 'zoomSel', label: 'Ampliar selección', icon: 'zoomIn', size: 'lg' }, { stack: [{ cmd: 'zoomIn', label: 'Acercar', icon: 'zoomIn', showLabel: true }, { cmd: 'zoomOut', label: 'Alejar', icon: 'zoomOut', showLabel: true }] }] },
     { label: 'Ventana', items: [{ cmd: 'freezePanes', label: 'Inmovilizar', icon: 'freeze', size: 'lg', menu: freezeMenu }, { cmd: 'watchWindow', label: 'Ventana Inspección', icon: 'find', size: 'lg' }] },
@@ -896,6 +884,8 @@ DT.init({ wb, grid, shell, act, refresh, switchSheet, dup: (i) => duplicateSheet
 CE.init({ wb, grid, shell, act, refresh, switchSheet, sel: () => grid.range, clamp: (g) => clampToUsed(g), curStyle: () => curStyle(), FONTS, renderTabs: () => { tabsBar.dataset.key = ''; renderTabs(); } });
 X1.init({ wb, grid, shell, act, refresh, switchSheet, refreshCharts, applyFilter, sel: () => grid.range, clamp: (g) => clampToUsed(g), formatCells: (i) => formatCells(i), traceError: () => AN.traceError(), get zoom() { return zoom; } });
 X1.setAddName(F.addName);
+RV.init({ wb, grid, shell, act, refresh, switchSheet, sel: () => grid.range, clamp: (g) => clampToUsed(g) });
+X2.init({ wb, grid, shell, act, refresh, switchSheet, refreshCharts, mountCharts, charts: () => charts, sel: () => grid.range, clamp: (g) => clampToUsed(g), docName: () => shell.doc.name.replace(/\.[^.]+$/, ''), setViewMode: (m) => X1.setViewMode(m) });
 { const pc = grid.positionCharts.bind(grid); grid.positionCharts = () => { pc(); F3.positionSlicers(); }; }
 statusInfo = h('span', { class: 'selstats' });
 zoom = shell.zoomControl({ value: 100, min: 50, max: 250, onChange: (v) => { grid.zoom = v / 100; grid.updateSpacer(); grid.syncScroll(); grid.draw(); } });
@@ -923,4 +913,4 @@ shell.start();
 // Al cambiar el idioma, las fórmulas y errores se vuelven a mostrar en el idioma nuevo
 onLang(() => { grid.invalidate(); grid.draw(); refresh(); });
 
-window.__calcula = { X1, wb, grid, onCommand, emptyBook, afterLoad, buildPrint, refresh, F, F3, Q, CE, DT, AN, GR, charts: () => charts, editChart, chartOption };
+window.__calcula = { X1, X2, RV, act, mountCharts, wb, grid, onCommand, emptyBook, afterLoad, buildPrint, refresh, F, F3, Q, CE, DT, AN, GR, charts: () => charts, editChart, chartOption };

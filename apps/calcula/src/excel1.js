@@ -532,7 +532,7 @@ export async function evaluateFormula() {
 
 // ------------------------------------------------------------------ Ventana Inspección
 const watches = []; let watchPanel = null;
-function panel(title, onClose) {
+export function panel(title, onClose) {
   const p = h('div', { class: 'x1-panel', role: 'dialog', 'aria-label': t(title) });
   const head = h('div', { class: 'x1-phead' }, h('b', {}, t(title)), h('button', { class: 'x1-close', title: t('Cerrar'), html: icon('close', 14), onclick: () => { p.remove(); onClose?.(); } }));
   let drag = null;

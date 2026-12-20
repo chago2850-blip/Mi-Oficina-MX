@@ -218,6 +218,7 @@ export class Workbook {
     for (const [i, v] of sizes) { if (count < 0 && i >= at && i < at - count) continue; nsz.set(i >= at ? i + count : i, v); }
     if (axis === 'row') s.rowH = nsz; else s.colW = nsz;
     if (axis === 'row') { const nh = new Set(); for (const i of s.hiddenRows) { if (count < 0 && i >= at && i < at - count) continue; nh.add(i >= at ? i + count : i); } s.hiddenRows = nh; }
+    if (s.x3?.comments?.length) s.x3.comments = s.x3.comments.map((cm) => { const nk = moveKey(key(cm.r, cm.c)); if (!nk) return null; const [r, c] = nk.split(',').map(Number); return { ...cm, r, c }; }).filter(Boolean);
     s.merges = s.merges.map((m) => {
       const [a, b] = axis === 'row' ? ['r1', 'r2'] : ['c1', 'c2'];
       const n = { ...m };

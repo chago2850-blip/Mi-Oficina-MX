@@ -8,7 +8,8 @@ import { h, t, tf, toast } from '../../shared/office.js';
 import { tabbed, field, numIn, sel, chk } from '../../shared/dialogs.js';
 import { colName, colIndex, parseRange } from './workbook.js';
 
-export const CHART_TYPES = [['column', 'Columnas'], ['bar', 'Barras'], ['line', 'Líneas'], ['area', 'Área'], ['pie', 'Circular'], ['doughnut', 'Anillo'], ['scatter', 'Dispersión (XY)'], ['bubble', 'Burbujas'], ['radar', 'Red (radar)'], ['combo', 'Columnas y líneas']];
+export const CHART_TYPES = [['column', 'Columnas'], ['bar', 'Barras'], ['line', 'Líneas'], ['area', 'Área'], ['pie', 'Circular'], ['doughnut', 'Anillo'], ['scatter', 'Dispersión (XY)'], ['bubble', 'Burbujas'], ['radar', 'Red (radar)'], ['combo', 'Columnas y líneas'], ['histogram', 'Histograma'], ['pareto', 'Pareto'], ['waterfall', 'Cascada'], ['funnel', 'Embudo'], ['treemap', 'Rectángulos'], ['boxplot', 'Cajas y bigotes']];
+export const EXCEL16_TYPES = ['histogram', 'pareto', 'waterfall', 'funnel', 'treemap', 'boxplot'];
 export const PALETTE = ['#0E9C74', '#5B48E8', '#DC3A63', '#F08A24', '#1F8FD6', '#8E6CD9', '#2FB4A8', '#E0B000'];
 const STACKABLE = ['column', 'bar', 'line', 'area', 'combo'];
 
@@ -90,6 +91,7 @@ export function buildOption(ch, d, { printing = false } = {}) {
     const max = Math.max(1, ...d.series.flatMap((s) => s.data.filter((v) => typeof v === 'number')));
     return { ...base, radar: { indicator: d.cats.map((c) => ({ name: c, max: ch.yMax ?? max * 1.1 })), center: ['50%', '55%'], radius: '62%' }, series: [{ type: 'radar', data: d.series.map((s) => ({ name: s.name, value: s.data.map((v) => v ?? 0), areaStyle: ch.fillRadar ? { opacity: 0.2 } : undefined, label: lbl('top') })) }] };
   }
+  if (EXCEL16_TYPES.includes(type)) return excel16Option(type, ch, d, base, pal, lbl);
   const valAx = (extra = {}) => ({ type: ch.logScale ? 'log' : 'value', min: ch.yMin ?? undefined, max: ch.yMax ?? undefined, name: ch.yTitle || '', nameLocation: 'middle', nameGap: 42, axisLabel: { color: '#4B5066', formatter: ch.stacked === 'percent' ? '{value}%' : undefined }, splitLine: { show: ch.grid !== false, lineStyle: { color: '#ECEDF2' } }, minorSplitLine: { show: !!ch.minorGrid }, ...extra });
   const xTitle = { name: ch.xTitle || '', nameLocation: 'middle', nameGap: 28 };
   if (type === 'scatter' || type === 'bubble') {
@@ -115,6 +117,54 @@ export function buildOption(ch, d, { printing = false } = {}) {
   addTrend(ch, series, d.cats.map((_, i) => i + 1), d.series, false);
   const yAxis = sec.size && !horizontal ? [valAx(), valAx({ name: ch.y2Title || '', splitLine: { show: false }, min: undefined, max: undefined })] : valAx();
   return { ...base, xAxis: horizontal ? valAx() : cat, yAxis: horizontal ? { ...cat, boundaryGap: true } : yAxis, series };
+}
+// gráficos estadísticos y de negocio de Excel 2016 (histograma, Pareto, cascada, embudo, rectángulos, cajas)
+const quart = (sorted, q) => { const pos = (sorted.length - 1) * q; const lo = Math.floor(pos); return sorted[lo] + (sorted[Math.min(lo + 1, sorted.length - 1)] - sorted[lo]) * (pos - lo); };
+export function histogramBins(values, bins) {
+  const v = values.filter((x) => typeof x === 'number' && Number.isFinite(x)); if (!v.length) return { labels: [], counts: [] };
+  const mn = Math.min(...v), mx = Math.max(...v);
+  const n = Math.max(1, Math.min(60, bins || Math.ceil(Math.log2(v.length) + 1)));
+  const w = (mx - mn) / n || 1; const counts = Array(n).fill(0);
+  for (const x of v) counts[Math.min(n - 1, Math.floor((x - mn) / w))]++;
+  const f = (x) => String(Math.round(x * 100) / 100);
+  return { labels: counts.map((_, i) => `[${f(mn + i * w)}, ${f(mn + (i + 1) * w)}${i === n - 1 ? ']' : ')'}`), counts };
+}
+function excel16Option(type, ch, d, base, pal, lbl) {
+  const s0 = d.series[0] || { name: '', data: [] };
+  const valAx = { type: 'value', axisLabel: { color: '#4B5066' }, splitLine: { show: ch.grid !== false, lineStyle: { color: '#ECEDF2' } }, name: ch.yTitle || '', nameLocation: 'middle', nameGap: 42 };
+  const catAx = (data) => ({ type: 'category', data, axisLabel: { color: '#4B5066', interval: 0, hideOverlap: true }, name: ch.xTitle || '', nameLocation: 'middle', nameGap: 28 });
+  if (type === 'histogram') {
+    const hb = histogramBins(d.series.flatMap((x) => x.data), ch.bins);
+    return { ...base, legend: undefined, tooltip: { trigger: 'axis' }, xAxis: catAx(hb.labels), yAxis: valAx, series: [{ type: 'bar', name: t('Frecuencia'), data: hb.counts, barCategoryGap: '2%', label: lbl('top') }] };
+  }
+  if (type === 'pareto') {
+    const pts = d.cats.map((c, i) => [c, s0.data[i]]).filter(([, v]) => typeof v === 'number').sort((a, b) => b[1] - a[1]);
+    const tot = pts.reduce((a, [, v]) => a + v, 0) || 1; let acc = 0;
+    const cum = pts.map(([, v]) => { acc += v; return Math.round((acc / tot) * 10000) / 100; });
+    return { ...base, tooltip: { trigger: 'axis' }, xAxis: catAx(pts.map(([c]) => c)), yAxis: [valAx, { type: 'value', min: 0, max: 100, axisLabel: { formatter: '{value}%', color: '#4B5066' }, splitLine: { show: false } }], series: [{ type: 'bar', name: s0.name, data: pts.map(([, v]) => v), barCategoryGap: '8%', label: lbl('top') }, { type: 'line', name: t('Acumulado'), yAxisIndex: 1, data: cum, symbol: 'circle', color: pal[1] }] };
+  }
+  if (type === 'waterfall') {
+    // cada valor es un cambio; las barras flotan sobre el acumulado. Con «total» se agrega la barra final.
+    const base0 = []; const up = []; const down = []; let run = 0;
+    for (const v of s0.data) { const x = typeof v === 'number' ? v : 0; const start = run; run += x; base0.push(Math.min(start, run)); up.push(x >= 0 ? x : '-'); down.push(x < 0 ? -x : '-'); }
+    const cats = [...d.cats];
+    if (ch.total !== false) { cats.push(t('Total')); base0.push(Math.min(0, run)); up.push(run >= 0 ? { value: run, itemStyle: { color: pal[4] } } : '-'); down.push(run < 0 ? { value: -run, itemStyle: { color: pal[4] } } : '-'); }
+    return { ...base, legend: undefined, tooltip: { trigger: 'axis', formatter: (ps) => { const i = ps[0].dataIndex; const v = i < s0.data.length ? s0.data[i] : run; return `${cats[i]}: ${v}`; } }, xAxis: catAx(cats), yAxis: valAx, series: [
+      { type: 'bar', stack: 'w', data: base0, itemStyle: { color: 'transparent' }, emphasis: { disabled: true }, silent: true },
+      { type: 'bar', stack: 'w', name: t('Aumento'), data: up, itemStyle: { color: pal[0] }, label: lbl('top') },
+      { type: 'bar', stack: 'w', name: t('Disminución'), data: down, itemStyle: { color: pal[2] }, label: lbl('bottom') }] };
+  }
+  if (type === 'funnel') {
+    const data = d.cats.map((c, i) => ({ name: c, value: s0.data[i] })).filter((x) => typeof x.value === 'number');
+    return { ...base, tooltip: { trigger: 'item' }, series: [{ type: 'funnel', sort: 'descending', left: '12%', width: '76%', top: (base.grid.top || 20) + 6, bottom: 30, gap: 2, label: { position: 'inside', formatter: '{b}: {c}' }, data }] };
+  }
+  if (type === 'treemap') {
+    const data = d.cats.map((c, i) => ({ name: c, value: s0.data[i] })).filter((x) => typeof x.value === 'number' && x.value > 0);
+    return { ...base, legend: undefined, tooltip: { trigger: 'item' }, series: [{ type: 'treemap', roam: false, nodeClick: false, breadcrumb: { show: false }, top: (base.grid.top || 20), bottom: 8, left: 8, right: 8, label: { show: true, formatter: '{b}\n{c}' }, levels: [{ colorMappingBy: 'index', itemStyle: { gapWidth: 2 } }], color: pal, data }] };
+  }
+  // cajas y bigotes: una caja por serie
+  const stats = d.series.map((sr) => { const v = sr.data.filter((x) => typeof x === 'number').sort((a, b) => a - b); return v.length ? [v[0], quart(v, 0.25), quart(v, 0.5), quart(v, 0.75), v[v.length - 1]] : [0, 0, 0, 0, 0]; });
+  return { ...base, legend: undefined, tooltip: { trigger: 'item' }, xAxis: catAx(d.series.map((x) => x.name)), yAxis: { ...valAx, scale: true }, series: [{ type: 'boxplot', name: t('Cajas'), data: stats, itemStyle: { color: '#DFF5EE', borderColor: pal[0] } }] };
 }
 function addTrend(ch, series, xs, ys, xy) {
   const tr = ch.trend; if (!tr || !tr.kind || tr.kind === 'none') return;
@@ -191,6 +241,8 @@ const solid = (hex) => `<c:spPr><a:solidFill><a:srgbClr val="${hex.replace('#', 
 const lineSp = (hex, w = 28575) => `<c:spPr><a:ln w="${w}" cap="rnd"><a:solidFill><a:srgbClr val="${hex.replace('#', '').toUpperCase()}"/></a:solidFill><a:round/></a:ln></c:spPr>`;
 const TREND_X = { linear: 'linear', exp: 'exp', log: 'log', power: 'power', poly2: 'poly', movavg: 'movingAvg' };
 export function chartSpaceXml(ch, L, sheetName) {
+  // Excel guarda estos tipos en otro formato (chartex); se dejan como su equivalente clásico más cercano
+  if (EXCEL16_TYPES.includes(ch.type)) { const alt = { funnel: 'bar', waterfall: 'column', pareto: 'column' }[ch.type]; return alt ? chartSpaceXml({ ...ch, type: alt }, L, sheetName) : null; }
   const type = ch.type || 'column'; const pal = PALETTE.map((c, i) => ch.colors?.[i] || c);
   const strCache = (vals) => `<c:strCache><c:ptCount val="${vals.length}"/>${vals.map((v, i) => `<c:pt idx="${i}"><c:v>${X(v)}</c:v></c:pt>`).join('')}</c:strCache>`;
   const numCache = (vals) => `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${vals.length}"/>${vals.map((v, i) => (v == null ? '' : `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`)).join('')}</c:numCache>`;
@@ -259,8 +311,8 @@ const anchorXml = (sheet, ch, rid, n) => {
   return `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>${a.c}</xdr:col><xdr:colOff>${a.dx}</xdr:colOff><xdr:row>${a.r}</xdr:row><xdr:rowOff>${a.dy}</xdr:rowOff></xdr:from><xdr:to><xdr:col>${b.c}</xdr:col><xdr:colOff>${b.dx}</xdr:colOff><xdr:row>${b.r}</xdr:row><xdr:rowOff>${b.dy}</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${n + 1}" name="${X(ch.title || tf('Gráfico {0}', n))}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rid}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
 };
 // agrega los gráficos al .xlsx escrito por ExcelJS
-export async function addXlsxCharts(bytes, wb, layoutOf) {
-  const sheetsWithCharts = wb.sheets.map((s, i) => [s, i]).filter(([s]) => s.charts?.length);
+export async function addXlsxCharts(bytes, wb, layoutOf, shapeParts = null) {
+  const sheetsWithCharts = wb.sheets.map((s, i) => [s, i]).filter(([s]) => s.charts?.length || (shapeParts && s.x3?.shapes?.length));
   if (!sheetsWithCharts.length) return bytes;
   const zip = await JSZip.loadAsync(bytes);
   const wbx = await zip.file('xl/workbook.xml').async('string'); const wbr = await zip.file('xl/_rels/workbook.xml.rels').async('string');
@@ -268,11 +320,12 @@ export async function addXlsxCharts(bytes, wb, layoutOf) {
   const sheetFile = Object.fromEntries([...wbx.matchAll(/<sheet\b[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"/g)].map((m) => [m[1].replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>'), `xl/${rels[m[2]].replace(/^\/?xl\//, '')}`]));
   let ct = await zip.file('[Content_Types].xml').async('string');
   let chartN = Object.keys(zip.files).filter((f) => /^xl\/charts\/chart\d+\.xml$/.test(f)).length; let drawN = Object.keys(zip.files).filter((f) => /^xl\/drawings\/drawing\d+\.xml$/.test(f)).length;
+  let mediaN = Object.keys(zip.files).filter((f) => /^xl\/media\//.test(f)).length; const exts = new Set();
   for (const [s] of sheetsWithCharts) {
     const sf = sheetFile[s.name]; if (!sf || !zip.file(sf)) continue;
     let sx = await zip.file(sf).async('string'); if (/<drawing\b/.test(sx)) continue;
     drawN += 1; const dPath = `xl/drawings/drawing${drawN}.xml`; const anchors = []; const dRels = [];
-    s.charts.forEach((ch, k) => {
+    (s.charts || []).forEach((ch, k) => {
       const L = layoutOf(ch, s); if (!L || !L.series.length) return;
       const xml = chartSpaceXml(ch, L, L.sheetName || s.name); if (!xml) return;
       chartN += 1; zip.file(`xl/charts/chart${chartN}.xml`, xml);
@@ -280,6 +333,11 @@ export async function addXlsxCharts(bytes, wb, layoutOf) {
       dRels.push(`<Relationship Id="rIdC${k + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${chartN}.xml"/>`);
       anchors.push(anchorXml(s, ch, `rIdC${k + 1}`, k + 1));
     });
+    if (shapeParts && s.x3?.shapes?.length) {
+      const sp = await shapeParts(s, 100 + anchors.length, mediaN);
+      anchors.push(...sp.anchors); dRels.push(...sp.rels); mediaN = sp.m;
+      for (const md of sp.media) { zip.file(md.path, md.data, { base64: true }); exts.add(md.ext); }
+    }
     if (!anchors.length) continue;
     zip.file(dPath, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${anchors.join('')}</xdr:wsDr>`);
     zip.file(`xl/drawings/_rels/drawing${drawN}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${dRels.join('')}</Relationships>`);
@@ -294,6 +352,7 @@ export async function addXlsxCharts(bytes, wb, layoutOf) {
     sx = `${sx.slice(0, at)}<drawing r:id="rIdDrw1"/>${sx.slice(at)}`;
     zip.file(sf, sx);
   }
+  for (const e of exts) if (!new RegExp(`Extension="${e}"`, 'i').test(ct)) ct = ct.replace('<Override', `<Default Extension="${e}" ContentType="image/${e === 'svg' ? 'svg+xml' : e}"/><Override`);
   zip.file('[Content_Types].xml', ct);
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
@@ -384,6 +443,7 @@ const ODF_CLASS = { column: 'chart:bar', bar: 'chart:bar', combo: 'chart:bar', l
 const CLASS_IN = { 'chart:bar': 'column', 'chart:line': 'line', 'chart:area': 'area', 'chart:circle': 'pie', 'chart:ring': 'doughnut', 'chart:scatter': 'scatter', 'chart:bubble': 'bubble', 'chart:radar': 'radar', 'chart:filled-radar': 'radar' };
 const odsRef = (sheet, cells) => { if (!cells?.length) return ''; const a = cells[0], b = cells[cells.length - 1]; const q = `$${/^[A-Za-z0-9_]+$/.test(sheet) ? sheet : `'${sheet.replace(/'/g, "''")}'`}`; return `${q}.$${colName(a.c)}$${a.r + 1}${a.r === b.r && a.c === b.c ? '' : `:${q}.$${colName(b.c)}$${b.r + 1}`}`; };
 export function odsChartContent(ch, L, sheetName, wpx, hpx) {
+  if (EXCEL16_TYPES.includes(ch.type)) return odsChartContent({ ...ch, type: { funnel: 'bar', pareto: 'combo', boxplot: 'column' }[ch.type] || 'column' }, L, sheetName, wpx, hpx);
   const type = ch.type || 'column'; const pal = PALETTE.map((c, i) => ch.colors?.[i] || c);
   const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"';
   const cm = (px) => `${(px * 2.54 / 96).toFixed(3)}cm`;

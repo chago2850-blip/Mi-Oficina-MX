@@ -214,6 +214,158 @@ try {
     log('Vista: cuadrícula, encabezados y vista previa de saltos de página');
   }
 
+  if (!only || only === '2') {
+    await w.evaluate(() => window.__shell.newDoc('blank')); await wait(400);
+    const PNG = await w.evaluate(() => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; const x = c.getContext('2d'); x.fillStyle = '#d33'; x.fillRect(0, 0, 40, 30); return c.toDataURL('image/png'); });
+    // --- formas, cuadro de texto, WordArt, imagen e icono
+    await selR(w, 1, 5);
+    await w.evaluate(() => window.__calcula.X2.insertShape('rightArrow'));
+    await w.evaluate(() => { const { X2 } = window.__calcula; X2.insertShape('textbox'); });
+    await wait(200); await w.evaluate(() => document.activeElement?.blur?.());
+    await w.evaluate(() => window.__calcula.X2.insertWordArt()); await wait(200); await w.evaluate(() => document.activeElement?.blur?.());
+    await w.evaluate((src) => window.__calcula.X2.addImage(src, 'cuadro rojo'), PNG); await wait(400);
+    let shapes = await w.evaluate(() => window.__calcula.wb.sheet.x3.shapes.map((o) => ({ kind: o.kind, shape: o.shape, text: o.text, alt: o.alt, w: o.w })));
+    assert.deepEqual(shapes.map((o) => o.kind), ['shape', 'text', 'text', 'image']);
+    assert.equal(shapes[0].shape, 'rightArrow'); assert.equal(shapes[3].alt, 'cuadro rojo'); assert.equal(shapes[3].w, 40);
+    assert.equal(await w.locator('.x2-shape').count(), 4);
+    // mover con el teclado y deshacer
+    const x0 = await w.evaluate(() => window.__calcula.wb.sheet.x3.shapes[0].x);
+    await w.locator('.x2-shape').first().focus(); await w.keyboard.press('Shift+ArrowRight'); await wait(100);
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.x3.shapes[0].x), x0 + 10);
+    await cmd(w, 'undo'); await wait(100);
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.x3.shapes[0].x), x0);
+    assert.equal(await w.locator('.x2-shape').count(), 4);
+    log('Formas, cuadro de texto, WordArt e imagen sobre la hoja (mover y deshacer)');
+
+    // --- casillas de verificación
+    await set(w, [[0, 0, 'Hecho'], [0, 1, 'Tarea'], [1, 1, 'Comprar'], [2, 1, 'Pagar'], [3, 1, 'Llamar'], [5, 0, '=CONTAR.SI(A2:A4,VERDADERO)']]);
+    await selR(w, 1, 0, 3, 0); await cmd(w, 'insertCheckbox');
+    assert.equal((await style(w, 1, 0)).chk, true); assert.equal(await val(w, 1, 0), false);
+    await selR(w, 2, 0); await w.evaluate(() => window.__calcula.grid.canvas.focus()); await w.keyboard.press('Space'); await wait(100);
+    assert.equal(await val(w, 2, 0), true); assert.equal(await val(w, 5, 0), 1);
+    log('Casillas de verificación (barra espaciadora) que cuentan en fórmulas');
+
+    // --- gráficos nuevos
+    await set(w, [[10, 0, 'Mes'], [10, 1, 'Cambio'], [11, 0, 'Inicio'], [11, 1, 100], [12, 0, 'Ventas'], [12, 1, 40], [13, 0, 'Gastos'], [13, 1, -25], [14, 0, 'Otros'], [14, 1, 10]]);
+    await selR(w, 10, 0, 14, 1);
+    for (const tp of ['waterfall', 'pareto', 'funnel', 'treemap', 'histogram', 'boxplot']) await w.evaluate((x) => window.__calcula.onCommand('insertChart', x), tp);
+    await wait(300);
+    const types = await w.evaluate(() => window.__calcula.wb.sheet.charts.map((c) => c.type));
+    assert.ok(['waterfall', 'pareto', 'funnel', 'treemap', 'histogram', 'boxplot'].every((t) => types.includes(t)), types.join());
+    const oW = await opt(w, types.indexOf('waterfall'));
+    assert.deepEqual(oW.series[0].data, [0, 100, 115, 115, 0]); // base invisible: 0, 100, 140-25, 115 y total desde 0
+    assert.equal(oW.xAxis.data.at(-1), EN ? 'Total' : 'Total');
+    const oP = await opt(w, types.indexOf('pareto'));
+    assert.deepEqual(oP.series[1].data.at(-1), 100);
+    const oB = await opt(w, types.indexOf('boxplot'));
+    assert.equal(oB.series[0].type, 'boxplot');
+    const oT = await opt(w, types.indexOf('treemap')); assert.equal(oT.series[0].type, 'treemap');
+    await w.evaluate(() => { const { wb, act } = window.__calcula; act('quitar', () => { wb.sheet.charts = wb.sheet.charts.filter((c) => c.type === 'waterfall' || c.type === 'funnel'); }, { hf: false }); window.__calcula.mountCharts(); });
+    log('Gráficos de cascada, Pareto, embudo, rectángulos, histograma y cajas');
+
+    // --- configurar página y encabezado/pie
+    await startDialog(w, 'pageSetup');
+    await setDialog(w, { paper: 'a4', orientation: 'landscape', footerC: `${EN ? 'Page' : 'Página'} {pagina} ${EN ? 'of' : 'de'} {paginas}`, headerL: '{hoja}', titleRows: '1:1', printHeadings: true, mt: '2', centerH: true });
+    const ps = await w.evaluate(() => window.__calcula.wb.sheet.pageSetup);
+    assert.equal(ps.paper, 'a4'); assert.equal(ps.orientation, 'landscape'); assert.equal(ps.titleRows, '1:1'); assert.equal(ps.printHeadings, true); assert.ok(Math.abs(ps.margins.t - 2 / 2.54) < 1e-6); assert.equal(ps.footer.c.includes('{pagina}'), true);
+    // filas suficientes para varias páginas
+    await w.evaluate(() => { const { wb } = window.__calcula; wb.action('muchos', () => { for (let r = 20; r < 140; r++) wb.setRaw(r, 0, r); }, { batch: true }); });
+    const info = await w.evaluate(() => { const i = window.__calcula.buildPrint(); const pg = [...document.querySelectorAll('#printRoot .ppage')]; return { n: pg.length, foot: pg[1]?.querySelector('.ph-bot')?.textContent, head: pg[0]?.querySelector('.ph-top')?.textContent, firstRow2: pg[1]?.querySelector('tr:nth-of-type(2) td.phead')?.textContent, w: i.pw, h: i.ph, css: document.querySelector('#pagestyle').textContent }; });
+    assert.ok(info.n >= 2, `páginas: ${info.n}`); assert.ok(info.foot.includes(`2 ${EN ? 'of' : 'de'} ${info.n}`), info.foot); assert.ok(info.head.includes('Hoja1') || info.head.includes('Sheet1'), info.head);
+    assert.equal(info.firstRow2, '1', 'la fila 1 se repite arriba de cada página'); assert.ok(Math.abs(info.w - 11.69) < 0.01 && Math.abs(info.h - 8.27) < 0.01); assert.ok(info.css.includes('11.69in 8.27in'));
+    await w.evaluate(() => document.querySelector('#printRoot').replaceChildren());
+    const pdfB64 = await w.evaluate(async () => { const b = await window.__shell.withPrintLayout(() => window.oficina.pdfBytes(window.__shell.adapter.pdfOptions())); let s = ''; const u = new Uint8Array(b); for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); });
+    fs.writeFileSync(path.join(out, 'paginas.pdf'), Buffer.from(pdfB64, 'base64'));
+    const pdfInfo = JSON.parse(py(`import pypdf,json;r=pypdf.PdfReader('${path.join(out, 'paginas.pdf')}');b=r.pages[0].mediabox;print(json.dumps([len(r.pages),float(b.width),float(b.height),r.pages[1].extract_text()]))`));
+    assert.equal(pdfInfo[0], info.n); assert.ok(Math.abs(pdfInfo[1] - 841.9) < 2 && Math.abs(pdfInfo[2] - 595.3) < 2, `${pdfInfo[1]}×${pdfInfo[2]}`);
+    assert.ok(pdfInfo[3].includes(`2 ${EN ? 'of' : 'de'} ${info.n}`), pdfInfo[3].slice(0, 200));
+    log(`Configurar página (A4 horizontal, márgenes, títulos, encabezado y pie) e impresión en ${info.n} páginas`);
+
+    // --- vista Diseño de página
+    await cmd(w, 'viewPageLayout'); await wait(400);
+    assert.ok(await w.locator('.x2-layout .ppage').count() >= 2);
+    await set(w, [[20, 1, 'nuevo']]); await wait(500);
+    assert.ok(await w.evaluate(() => document.querySelector('.x2-layout').textContent.includes('nuevo')));
+    await cmd(w, 'viewNormal'); await wait(200);
+    assert.equal(await w.locator('.x2-layout').count(), 0);
+    log('Vista Diseño de página que se actualiza al escribir');
+
+    // --- fondo
+    await w.evaluate((src) => window.__calcula.X2.setBackground(false, src), PNG);
+    assert.ok((await w.evaluate(() => window.__calcula.wb.sheet.x3.background)).startsWith('data:image/png'));
+
+    // --- Revisar: comentarios con respuestas, notas, accesibilidad, estadísticas, sinónimos y ortografía
+    await selR(w, 1, 1);
+    await w.evaluate(() => window.__calcula.RV.newComment('¿Ya se compró?'));
+    const cid = await w.evaluate(() => window.__calcula.wb.sheet.x3.comments[0].id);
+    await w.evaluate((id) => window.__calcula.RV.reply(id, 'Sí, ayer'), cid);
+    await w.evaluate((id) => window.__calcula.RV.resolve(id), cid);
+    const cm = await w.evaluate(() => window.__calcula.wb.sheet.x3.comments[0]);
+    assert.equal(cm.text, '¿Ya se compró?'); assert.equal(cm.replies[0].text, 'Sí, ayer'); assert.equal(cm.resolved, true); assert.equal(cm.r, 1);
+    assert.equal(await w.locator('.x3-cm').count(), 1);
+    await cmd(w, 'showComments');
+    await w.evaluate(() => { const { wb, act } = window.__calcula; act('n', () => { wb.sheet.notes.set('3,1', 'Nota de prueba'); }, { hf: false }); });
+    await cmd(w, 'showNotes'); assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.x3.view.notes), true); await cmd(w, 'showNotes');
+    // insertar una fila arriba mueve el comentario
+    await selR(w, 0, 0); await cmd(w, 'insertRowAbove');
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.x3.comments[0].r), 2); await cmd(w, 'undo');
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.x3.comments[0].r), 1);
+    const issues = await w.evaluate(() => window.__calcula.RV.checkAccessibility().map((x) => x.msg));
+    assert.ok(issues.includes('Falta texto alternativo'), issues.join()); // el WordArt no, pero los gráficos sin título sí
+    const st = await w.evaluate(() => window.__calcula.RV.workbookStats()); await closeModal(w);
+    assert.equal(st['Comentarios'][1], 1); assert.equal(st['Imágenes, formas y cuadros de texto'][0], 4);
+    const syn = await w.evaluate(async () => { const p = window.__calcula.RV.thesaurus('casa'); await new Promise((r) => setTimeout(r, 600)); const n = document.querySelectorAll('.modal .th-w').length; document.querySelector('.modal .btn')?.click(); await p; return n; });
+    assert.ok(syn > 3, `sinónimos: ${syn}`);
+    await set(w, [[30, 2, 'Reunion con el diretor']]);
+    await selR(w, 30, 2);
+    const sp = await w.evaluate(async () => {
+      const p = window.__calcula.RV.spelling(); await new Promise((r) => setTimeout(r, 300));
+      const first = document.querySelector('.modal .rv-ctx mark')?.textContent;
+      document.querySelector('.modal .rv-word').value = 'Reunión'; [...document.querySelectorAll('.modal .rv-act')].find((b) => b.dataset.k === 'change').click();
+      await new Promise((r) => setTimeout(r, 200));
+      const second = document.querySelector('.modal .rv-ctx mark')?.textContent;
+      document.querySelector('.modal .rv-word').value = 'director'; [...document.querySelectorAll('.modal .rv-act')].find((b) => b.dataset.k === 'change').click();
+      await new Promise((r) => setTimeout(r, 200));
+      if (document.querySelector('.modal')) [...document.querySelectorAll('.modal .btn')].pop().click();
+      await p; return { first, second };
+    });
+    const fixed = await val(w, 30, 2);
+    assert.equal(fixed, 'Reunión con el director', `${JSON.stringify(sp)} → ${fixed}`); assert.equal(sp.second, 'diretor');
+    log(`Revisar: comentarios con respuestas, notas visibles, accesibilidad, estadísticas, sinónimos y ortografía (${sp.first}, ${sp.second})`);
+
+    // --- guardar como .xlsx: dibujos de verdad + reabrir
+    await w.evaluate(() => { window.__shell.doc.name = 'parte2.xlsx'; }); await w.evaluate(() => window.__shell.saveAsFormat('xlsx', 'xlsx'));
+    const f2 = path.join(out, 'parte2.xlsx');
+    const z = await JSZip.loadAsync(fs.readFileSync(f2));
+    const dfiles = Object.keys(z.files).filter((f) => /^xl\/drawings\/drawing\d+\.xml$/.test(f));
+    const dx = (await Promise.all(dfiles.map((f) => z.file(f).async('string')))).join('');
+    assert.ok(dx.includes('prst="rightArrow"') && dx.includes('txBox="1"') && dx.includes('<xdr:pic>') && dx.includes('descr="cuadro rojo"'), 'dibujos en el .xlsx');
+    assert.ok(Object.keys(z.files).some((f) => /^xl\/media\/calcula\d+\.png$/.test(f)));
+    assert.ok((await z.file('[Content_Types].xml').async('string')).includes('Extension="png"'));
+    const sh1 = await z.file('xl/worksheets/sheet1.xml').async('string');
+    assert.ok(/<pageSetup[^>]*paperSize="9"/.test(sh1) && /orientation="landscape"/.test(sh1), 'A4 horizontal');
+    assert.ok(/<oddFooter>[^<]*&amp;P[^<]*&amp;N/.test(sh1), 'pie con &P y &N');
+    // LibreOffice lo abre y ve las formas
+    if (hasSoffice) {
+      execFileSync('soffice', ['--headless', '--convert-to', 'ods', '--outdir', out, f2], { stdio: 'ignore', timeout: 120000 });
+      const zo = await JSZip.loadAsync(fs.readFileSync(path.join(out, 'parte2.ods')));
+      const co = await zo.file('content.xml').async('string');
+      assert.ok(co.includes('draw:custom-shape') || co.includes('draw:frame'), 'LibreOffice ve las formas');
+    }
+    await reopen(w, f2); await wait(600);
+    shapes = await w.evaluate(() => window.__calcula.wb.sheet.x3.shapes.map((o) => ({ kind: o.kind, src: !!o.src, wordart: !!o.wordart })));
+    assert.equal(shapes.length, 4); assert.ok(shapes[3].src, 'la imagen recupera sus bytes'); assert.ok(shapes[2].wordart);
+    assert.equal((await style(w, 2, 0)).chk, true); assert.equal(await val(w, 2, 0), true);
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.x3.comments[0].replies.length), 1);
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.notes.get('1,1') || null), null, 'el comentario no se duplica como nota');
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.pageSetup.paper), 'a4');
+    assert.equal(await w.evaluate(() => window.__calcula.wb.sheet.pageSetup.footer.c), `${EN ? 'Page' : 'Página'} {pagina} ${EN ? 'of' : 'de'} {paginas}`);
+    // y un .xlsx sin datos de Calcula (como uno de Excel) también trae las formas
+    shapes = await w.evaluate(async (f) => { const { wb, X2 } = window.__calcula; const d = await window.oficina.readPath(f); wb.sheet.x3.shapes = []; await X2.readXlsxShapes(d.bytes, wb); return wb.sheet.x3.shapes.map((o) => ({ kind: o.kind, shape: o.shape, text: o.text, src: !!o.src })); }, f2);
+    assert.equal(shapes.length, 4, JSON.stringify(shapes)); assert.equal(shapes[0].shape, 'rightArrow'); assert.ok(shapes[3].src);
+    log('Formas, imágenes, casillas, comentarios y configuración de página en .xlsx (Excel y LibreOffice)');
+  }
+
   await closeApp('calcula'); await wait(600);
   assert.deepEqual(pageErrors, [], `errores en las ventanas:\n${pageErrors.join('\n')}`);
   console.log('\nTodas las pruebas de Calcula como Excel pasaron.');

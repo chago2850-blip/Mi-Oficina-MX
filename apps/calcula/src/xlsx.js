@@ -101,7 +101,7 @@ export async function readXlsx(wb, bytes) {
     const tc = ws.properties?.tabColor?.argb; if (tc) { s.x3 ||= {}; s.x3.tabColor = `#${tc.slice(-6)}`; }
     if (ws.state === 'hidden' || ws.state === 'veryHidden') { s.x3 ||= {}; s.x3.hidden = true; }
     const u = wb.usedRange(s); s.nRows = Math.max(1000, u.r2 + 200); s.nCols = Math.max(52, u.c2 + 20);
-    if (meta?.sheets?.[ws.name]) { const ms = meta.sheets[ws.name]; s.charts = ms.charts || []; if (ms.pivot) s.pivot = ms.pivot; if (ms.cf) s.cf = ms.cf; if (ms.x3) s.x3 = { ...s.x3, ...ms.x3 }; }
+    if (meta?.sheets?.[ws.name]) { const ms = meta.sheets[ws.name]; s.charts = ms.charts || []; if (ms.pivot) s.pivot = ms.pivot; if (ms.cf) s.cf = ms.cf; if (ms.x3) s.x3 = { ...s.x3, ...ms.x3 }; for (const k of ms.chk || []) s.styles.set(k, Object.freeze({ ...(s.styles.get(k) || {}), chk: true })); for (const cm of s.x3?.comments || []) if (s.notes.get(`${cm.r},${cm.c}`)?.startsWith('[Comentario]')) s.notes.delete(`${cm.r},${cm.c}`); }
     // esquema (filas y columnas agrupadas) de Excel
     if (!s.x3.rowGroups.length && !s.x3.colGroups.length) {
       const grp = (levels, hiddenAt) => { const out = []; let a = null; levels.forEach((lv, i) => { if (lv > 0 && a == null) a = i; if ((lv === 0 || i === levels.length - 1) && a != null) { const b = lv > 0 ? i : i - 1; const coll = hiddenAt(a); out.push({ id: Math.random().toString(36).slice(2, 9), a, b, collapsed: coll }); a = null; } }); return out; };
@@ -200,6 +200,8 @@ export async function writeXlsx(wb, props = {}) {
     for (const m of s.merges) ws.mergeCells(m.r1 + 1, m.c1 + 1, m.r2 + 1, m.c2 + 1);
     if (s.filter) ws.autoFilter = `${colName(s.filter.range.c1)}${s.filter.range.r1 + 1}:${colName(s.filter.range.c2)}${s.filter.range.r2 + 1}`;
     for (const [k, note] of s.notes) { const [r, c] = k.split(',').map(Number); const cell = ws.getCell(r + 1, c + 1); if (!cell.note) cell.note = note; }
+    // los comentarios con respuestas también van como notas, para que Excel y LibreOffice los muestren
+    for (const cm of s.x3?.comments || []) { if (s.notes.has(`${cm.r},${cm.c}`)) continue; const cell = ws.getCell(cm.r + 1, cm.c + 1); if (!cell.note) cell.note = [`[Comentario] ${cm.author}: ${cm.text}`, ...(cm.replies || []).map((rp) => `— ${rp.author}: ${rp.text}`), ...(cm.resolved ? ['(Resuelto)'] : [])].join('\n'); }
     writeCf(ws, s.cf);
     for (const v of s.validations) writeValidation(ws, v);
     const ps = s.pageSetup || {};
@@ -211,7 +213,8 @@ export async function writeXlsx(wb, props = {}) {
     for (const g of s.x3?.rowGroups || []) for (let r = g.a; r <= g.b; r++) ws.getRow(r + 1).outlineLevel = 1;
     for (const g of s.x3?.colGroups || []) for (let c = g.a; c <= g.b; c++) ws.getColumn(c + 1).outlineLevel = 1;
     const x3 = s.x3 && (s.x3.sparklines.length || s.x3.slicers.length || s.x3.rowGroups.length || s.x3.colGroups.length || s.x3.solver || s.x3.stdFilter || s.x3.scenarios?.length || X22_KEYS.some((k) => s.x3[k] != null)) ? s.x3 : undefined;
-    if (s.charts.length || s.pivot || x3 || s.cf.some((r) => r.type === 'dup' || r.type === 'text')) meta.sheets[s.name] = { charts: s.charts, pivot: s.pivot || undefined, cf: s.cf, x3 };
+    const chk = [...s.styles].filter(([, st]) => st?.chk).map(([k]) => k);
+    if (s.charts.length || s.pivot || x3 || chk.length || s.cf.some((r) => r.type === 'dup' || r.type === 'text')) meta.sheets[s.name] = { charts: s.charts, pivot: s.pivot || undefined, cf: s.cf, x3: x3?.shapes?.length ? { ...x3, shapes: x3.shapes.map((o) => (o.kind === 'image' ? { ...o, src: undefined } : o)) } : x3, chk: chk.length ? chk : undefined };
   }
   for (const n of wb.names || []) { try { x.definedNames.add(n.expr.replace(/^=/, ''), n.name); } catch { /* */ } }
   if (wb.protectedStructure) meta.protectedStructure = true;

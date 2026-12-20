@@ -31,12 +31,14 @@ export function toEnglish(formula) {
   return mapOutsideStrings(formula, (p) => ETA(ES_AGG)(p.replace(ID, (all, name, paren) => {
     const en = ES_TO_EN[name.toUpperCase()];
     return (en || name.toUpperCase()) + paren;
-  })).replace(/\bVERDADERO\b/gi, 'TRUE').replace(/\bFALSO\b/gi, 'FALSE'));
+  })).replace(/\bVERDADERO\b/gi, 'TRUE').replace(/\bFALSO\b/gi, 'FALSE')
+    // HyperFormula solo entiende VERDADERO/FALSO como funciones: TRUE() y FALSE()
+    .replace(/(?<![\w.!])(TRUE|FALSE)\b(?!\s*\()(?![!:])/g, '$1()'));
 }
 export function toSpanish(formula) {
   if (typeof formula !== 'string' || !formula.startsWith('=')) return formula;
   if (getLang() === 'en') return formula;
-  return mapOutsideStrings(formula, (p) => ETA(AGG_EN_ES)(p.replace(ID, (all, name, paren) => (EN_TO_ES[name.toUpperCase()] || name) + paren)).replace(/\bTRUE\b/g, 'VERDADERO').replace(/\bFALSE\b/g, 'FALSO'));
+  return mapOutsideStrings(formula, (p) => ETA(AGG_EN_ES)(p.replace(/(?<![\w.])TRUE\(\)/g, 'TRUE').replace(/(?<![\w.])FALSE\(\)/g, 'FALSE').replace(ID, (all, name, paren) => (EN_TO_ES[name.toUpperCase()] || name) + paren)).replace(/\bTRUE\b/g, 'VERDADERO').replace(/\bFALSE\b/g, 'FALSO'));
 }
 export function errorText(err) {
   if (getLang() === 'en') return ERR_EN[err?.type] || err?.value || '#ERROR!';

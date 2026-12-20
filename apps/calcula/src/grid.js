@@ -92,6 +92,7 @@ export class Grid {
     ctx.setTransform(this.dpr * this.zoom, 0, 0, this.dpr * this.zoom, 0, 0);
     const W = this.W / this.zoom, H = this.H / this.zoom;
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+    this.underlay?.(ctx, W, H);
     const p = this.prefix(), { fr, fc, FW, FH } = this.frozen();
     // rangos visibles por cuadrante
     const visCols = (frozenPart) => {
