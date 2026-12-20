@@ -2,6 +2,7 @@ node_modules/
 dist/
 vendor/
 apps/*/bundle.js
+apps/calcula/sqlite.js
 test/out/
 .DS_Store
 build/dict/*.bdic

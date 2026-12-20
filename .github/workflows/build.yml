@@ -113,6 +113,8 @@ jobs:
           OFICINA_LANG=en xvfb-run -a -s "-screen 0 1600x1000x24" node test/e2e-fase20-tablas-word.mjs
           xvfb-run -a -s "-screen 0 1600x1000x24" node test/e2e-fase21-plantillas.mjs
           OFICINA_LANG=en xvfb-run -a -s "-screen 0 1600x1000x24" node test/e2e-fase21-plantillas.mjs
+          xvfb-run -a -s "-screen 0 1600x1000x24" node test/e2e-fase22-datos-vista-complementos.mjs
+          OFICINA_LANG=en xvfb-run -a -s "-screen 0 1600x1000x24" node test/e2e-fase22-datos-vista-complementos.mjs
           xvfb-run -a -s "-screen 0 1600x1000x24" node test/e2e-fase19-correcciones.mjs
           OFICINA_LANG=en xvfb-run -a -s "-screen 0 1600x1000x24" node test/e2e-fase19-correcciones.mjs
           xvfb-run -a -s "-screen 0 1600x1000x24" node test/a11y.mjs

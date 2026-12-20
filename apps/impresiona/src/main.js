@@ -21,6 +21,7 @@ import * as TX from './texto.js';
 import * as DZ from './diseno.js';
 import * as AN from './animacion.js';
 import { dataGrid } from '../../escribiente/src/graficos.js';
+import * as CXI from './complementos.js';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -901,6 +902,7 @@ const adapter = {
 async function onCommand(cmd, arg) {
   if (typeof Element !== 'undefined' && arg instanceof Element) arg = undefined; // los botones de la cinta se pasan a sí mismos
   switch (cmd) {
+    case 'addinsManage': return CXI.AD.managerDialog();
     case 'undo': return undo();
     case 'redo': return redo();
     case 'selectAll': if (editing) { document.execCommand('selectAll'); return; } return select(slide().objects.map((o) => o.id));
@@ -1222,6 +1224,7 @@ const TABS = [
     { label: 'Encabezado y pie', items: [{ cmd: 'footer', label: 'Pie y número', icon: 'footer', size: 'lg' }] },
     { label: 'Texto', items: [{ cmd: 'textbox', label: 'Cuadro de texto', icon: 'textbox', size: 'lg' }, { cmd: 'wordArtMenu', label: 'WordArt', icon: 'textFx', size: 'lg', menu: () => TX.wordArtMenu() }, { cmd: 'fieldMenu', label: 'Campo', icon: 'func', size: 'lg', menu: () => DS.fieldMenu() }] },
     { label: 'Símbolos', items: [{ cmd: 'equation', label: 'Ecuación', icon: 'func', size: 'lg' }, { cmd: 'symbolMenu', label: 'Símbolo', icon: 'symbol', size: 'lg', menu: () => TX.symbolMenu() }] },
+    { label: 'Complementos', items: [{ cmd: 'addinsManage', label: 'Obtener complementos', icon: 'addins', size: 'lg' }, { cmd: 'myAddins', label: 'Mis complementos', icon: 'addins', size: 'lg', menu: () => CXI.AD.addinsMenu() }] },
     { label: 'Comentarios', items: [{ cmd: 'newComment', label: 'Comentario', icon: 'comment', size: 'lg' }] },
     { label: 'Vínculos', items: [{ cmd: 'objLink', label: 'Hipervínculo', icon: 'link', size: 'lg', kbd: 'Ctrl+K' }] },
   ] },
@@ -1331,4 +1334,5 @@ shell.start();
 addEventListener('keydown', (e) => { if (e.altKey && e.key === 'F5') { e.preventDefault(); presenter(cur); } if (e.key === 'F7' && !$('.modal-back') && !$('.show')) { e.preventDefault(); if (e.shiftKey) RV.thesaurus(); else RV.spelling(); } });
 document.addEventListener('selectionchange', () => TX.saveRange());
 }
-window.__impresiona = { RV, TX, DZ, AN, AN_set: (k) => setAnim(k), effectOptionsMenu, triggerMenu, buildSteps, DS, TBL, NV, TZ, theme, get pres() { return pres; }, set pres(p) { pres = p; }, get cur() { return cur; }, F: { insertChart }, F3, F4, presenter, renderAll, present, onCommand, buildPrint, select, startEditing, stopEditing, goto, OB, selected: () => [...selected] };
+CXI.init({ shell, isEditing: () => !!editing, addTextBox: (html) => addTextBox(html), slides: () => pres.slides, esc });
+window.__impresiona = { CXI, RV, TX, DZ, AN, AN_set: (k) => setAnim(k), effectOptionsMenu, triggerMenu, buildSteps, DS, TBL, NV, TZ, theme, get pres() { return pres; }, set pres(p) { pres = p; }, get cur() { return cur; }, F: { insertChart }, F3, F4, presenter, renderAll, present, onCommand, buildPrint, select, startEditing, stopEditing, goto, OB, selected: () => [...selected] };

@@ -22,4 +22,13 @@ await Promise.all(apps.map((a) => esbuild.build({
   define: { 'process.env.NODE_ENV': '"production"', global: 'globalThis' },
   logLevel: 'warning',
 })));
+// Motor SQLite para "Obtener datos" de Calcula Datos: archivo aparte que se carga solo al usarlo
+const sqliteEntry = path.join(root, 'apps', 'calcula', 'sqlite-src', 'entry.js');
+if (fs.existsSync(sqliteEntry)) {
+  await esbuild.build({
+    entryPoints: [sqliteEntry], outfile: path.join(root, 'apps', 'calcula', 'sqlite.js'),
+    bundle: true, format: 'iife', platform: 'browser', target: 'chrome128', minify: true, loader: { '.wasm': 'binary' },
+    external: ['fs', 'path', 'crypto'], legalComments: 'eof', logLevel: 'warning',
+  });
+}
 console.log('[ui] listo:', apps.join(', ') || '(ninguna)');

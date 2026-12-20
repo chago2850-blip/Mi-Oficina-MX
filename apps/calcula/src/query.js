@@ -1,10 +1,11 @@
 // Calcula Datos — Obtener y transformar datos (tipo Power Query): una consulta lee un origen
-// (CSV, libro de Excel, JSON o un rango del libro), le aplica pasos guardados y carga el resultado
+// (CSV, libro de Excel, JSON, base de datos SQLite o un rango del libro), le aplica pasos guardados y carga el resultado
 // en una hoja. "Actualizar" vuelve a leer el origen y repite los pasos. GPL-3.0
 import ExcelJS from 'exceljs';
 import { h, toast, modal, form, dropdown, esc, api, t, tf } from '../../shared/office.js';
 import { parseCsv } from './csv.js';
 import { parseRange, rangeStr } from './workbook.js';
+import * as SQ from './sqlite.js';
 
 let C = null; // { wb, grid, shell, act, refresh, switchSheet, refreshCharts }
 export function init(ctx) { C = ctx; if (!C.wb.queries) C.wb.queries = []; }
@@ -53,6 +54,7 @@ export async function readSource(src, bytes) {
     return toTable(rows, src.headers !== false);
   }
   if (!bytes) { const f = await api.readData(src.path); if (!f?.bytes) throw new Error(tf('No se encontró el archivo de origen: {0}', src.path)); bytes = f.bytes; }
+  if (src.kind === 'sqlite') return SQ.readSqlite(src, bytes);
   if (src.kind === 'csv') {
     const text = new TextDecoder(src.encoding || 'utf-8').decode(bytes);
     return toTable(parseCsv(text).map((r) => r.map(guess)), src.headers !== false);
@@ -224,14 +226,14 @@ export async function refreshAll() {
 }
 
 // ================================================================ obtener datos
-const KIND = { csv: ['csv', 'txt', 'tsv'], xlsx: ['xlsx', 'xlsm'], json: ['json'] };
+const KIND = { csv: ['csv', 'txt', 'tsv'], xlsx: ['xlsx', 'xlsm'], json: ['json'], sqlite: ['sqlite', 'sqlite3', 'db', 'db3', 's3db', 'sl3'] };
 export async function getData(kind, path = null) {
   let source; let bytes = null; let name = '';
   if (kind === 'range') {
     const g = C.grid.range; const reg = g.r1 === g.r2 && g.c1 === g.c2 ? C.wb.region(g.r1, g.c1) : g;
     source = { kind: 'range', sheet: C.wb.sheet.name, range: rangeStr(reg), headers: true }; name = `${C.wb.sheet.name}_${rangeStr(reg).replace(':', '_')}`;
   } else {
-    const f = path ? await api.readData(path) : await api.pickData({ title: t('Obtener datos'), filters: [{ name: { csv: 'CSV / TXT', xlsx: 'Excel', json: 'JSON' }[kind], extensions: KIND[kind] }] });
+    const f = path ? await api.readData(path) : await api.pickData({ title: t('Obtener datos'), filters: [{ name: { csv: 'CSV / TXT', xlsx: 'Excel', json: 'JSON', sqlite: t('Base de datos SQLite') }[kind], extensions: KIND[kind] }] });
     if (!f?.bytes) { if (path) toast(tf('No se encontró el archivo de origen: {0}', path), { error: true }); return; }
     bytes = f.bytes;
     source = { kind, path: f.path, headers: true }; name = f.name.replace(/\.[^.]+$/, '');
@@ -241,12 +243,25 @@ export async function getData(kind, path = null) {
       if (sheets.length > 1) { const v = await form('Obtener datos', [{ name: 'sheet', label: 'Hoja del libro', type: 'select', value: sheets[0], options: sheets.map((s) => [s, s]) }], 'Aceptar'); if (!v) return; source.sheet = v.sheet; } else source.sheet = sheets[0];
       name = `${name}_${source.sheet}`;
     }
+    if (kind === 'sqlite') {
+      const nav = await SQ.navigator(bytes, f.name); if (!nav) return;
+      const made = nav.items.map((it) => ({ id: uid(), name: uniqueName(it.table || name), source: { kind, path: f.path, ...it }, steps: [] }));
+      if (nav.action === 'edit') { let last = null; for (const q of made) last = (await editQuery(q, bytes, true)) || last; return last; }
+      let rows = 0;
+      for (const q of made) { try { const tb = await runQuery(q, { bytes }); C.wb.queries.push(q); writeTable(q, tb); rows += tb.rows.length; } catch (e) { toast(tf('No se pudo actualizar {0}: {1}', q.name, e.message), { error: true, ms: 7000 }); } }
+      toast(made.length === 1 ? tf('{0} filas cargadas en la hoja {1}', rows, made[0].sheetName) : tf('{0} tablas cargadas ({1} filas)', made.length, rows));
+      return made[0];
+    }
   }
-  let base = name.replace(/[^\p{L}\p{N}_]+/gu, '_').slice(0, 40) || 'Consulta'; let k = 1; let nm = base;
-  while (C.wb.queries.some((q) => q.name === nm)) nm = `${base}_${++k}`;
-  const q = { id: uid(), name: nm, source, steps: [] };
+  const q = { id: uid(), name: uniqueName(name), source, steps: [] };
   return editQuery(q, bytes, true);
 }
+function uniqueName(name) {
+  const base = String(name).replace(/[^\p{L}\p{N}_]+/gu, '_').slice(0, 40) || 'Consulta'; let k = 1; let nm = base;
+  while (C.wb.queries.some((q) => q.name === nm)) nm = `${base}_${++k}`;
+  return nm;
+}
+const srcLabel = (src) => (src.kind === 'range' ? `${src.sheet}!${src.range}` : `${(src.path || '').split(/[\\/]/).pop()}${src.kind === 'sqlite' ? ` › ${src.table || 'SQL'}` : ''}`);
 
 // ================================================================ editor de consultas
 export async function editQuery(q0, bytes = null, isNew = false) {
@@ -260,7 +275,7 @@ export async function editQuery(q0, bytes = null, isNew = false) {
   const hdrChk = h('input', { type: 'checkbox', checked: q.source.headers !== false ? true : null });
   const redraw = async () => {
     try { cur = await runQuery(q, { bytes, upTo: sel }); err = ''; } catch (e) { cur = null; err = e.message; }
-    stepsEl.replaceChildren(h('li', { class: `qe-step${sel === 0 ? ' on' : ''}`, onclick: () => { sel = 0; redraw(); } }, h('span', {}, t('Origen')), h('small', {}, q.source.kind === 'range' ? q.source.range : (q.source.path || '').split(/[\\/]/).pop())),
+    stepsEl.replaceChildren(h('li', { class: `qe-step${sel === 0 ? ' on' : ''}`, onclick: () => { sel = 0; redraw(); } }, h('span', {}, t('Origen')), h('small', {}, srcLabel(q.source))),
       ...q.steps.map((st, i) => h('li', { class: `qe-step${sel === i + 1 ? ' on' : ''}`, onclick: () => { sel = i + 1; redraw(); } }, h('span', {}, STEP_LABEL(st)), h('button', { class: 'qe-del', title: t('Quitar paso'), onclick: (e) => { e.stopPropagation(); q.steps.splice(i, 1); sel = Math.min(sel, q.steps.length); redraw(); } }, '✕'))));
     if (!cur) { grid.replaceChildren(h('div', { class: 'qe-err' }, err)); info.textContent = ''; return; }
     const show = cur.rows.slice(0, 200);
@@ -323,7 +338,7 @@ export async function editQuery(q0, bytes = null, isNew = false) {
       const v2 = await form('Combinar consultas', [{ name: 'right', label: tf('Columna de {0}', v1.query), type: 'select', value: o.cols[0], options: o.cols.map((c) => [c, c]) }], 'Aceptar');
       if (v2) add({ op: 'merge', query: v1.query, left: v1.left, right: v2.right, kind: v1.kind });
     } }, t('Combinar')),
-    h('label', { class: 'qe-hdr' }, hdrChk, ` ${t('La primera fila son encabezados')}`));
+    q.source.kind === 'sqlite' ? h('button', { class: 'btn', onclick: async () => { const v = await form('Consulta SQL', [{ name: 'sql', label: 'Consulta SQL del origen', type: 'textarea', value: SQ.sourceSql(q.source) }], 'Aceptar'); if (v?.sql?.trim()) { q.source = { kind: 'sqlite', path: q.source.path, sql: v.sql.trim() }; sel = Math.min(sel, q.steps.length); redraw(); } } }, t('Editar SQL del origen')) : h('label', { class: 'qe-hdr' }, hdrChk, ` ${t('La primera fila son encabezados')}`));
   hdrChk.addEventListener('change', () => { q.source.headers = hdrChk.checked; redraw(); });
   const body = h('div', { class: 'qe' }, h('div', { class: 'qe-top' }, h('label', {}, t('Nombre de la consulta'), nameIn), info), toolbar, h('div', { class: 'qe-main' }, h('div', { class: 'qe-side' }, h('b', {}, t('Pasos aplicados')), stepsEl), grid));
   await redraw();
@@ -342,7 +357,7 @@ export async function manageQueries() {
   const list = h('div', { class: 'q-list' });
   let toEdit = null;
   const draw = () => list.replaceChildren(...(C.wb.queries.length ? C.wb.queries.map((q) => h('div', { class: 'q-item' },
-    h('div', { class: 'no-i18n' }, h('b', {}, q.name), h('div', { class: 'muted small' }, `${q.source.kind === 'range' ? `${q.source.sheet}!${q.source.range}` : (q.source.path || '')} · ${tf('{0} pasos', q.steps.length)} · ${q.lastRows != null ? tf('{0} filas', q.lastRows) : ''}`)),
+    h('div', { class: 'no-i18n' }, h('b', {}, q.name), h('div', { class: 'muted small' }, `${q.source.kind === 'range' ? srcLabel(q.source) : `${q.source.path || ''}${q.source.kind === 'sqlite' ? ` › ${q.source.table || 'SQL'}` : ''}`} · ${tf('{0} pasos', q.steps.length)} · ${q.lastRows != null ? tf('{0} filas', q.lastRows) : ''}`)),
     h('div', { class: 'row-btns' },
       h('button', { class: 'btn ghost', onclick: async () => { await refreshQuery(q); draw(); } }, t('Actualizar')),
       h('button', { class: 'btn ghost', onclick: () => { toEdit = q; list.closest('.modal')?.querySelector('.btn.primary')?.click(); } }, t('Editar')),

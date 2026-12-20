@@ -242,8 +242,8 @@ export class Ribbon {
     b.addEventListener('mousedown', (e) => e.preventDefault()); // no robar la selección del editor
     b.addEventListener('click', (e) => {
       // botón dividido: la flecha abre el menú y el resto ejecuta la orden
-      if (it.split && e.target.closest?.('.caret')) { dropdown(b, typeof it.split === 'function' ? it.split() : it.split); return; }
-      if (it.menu) dropdown(b, typeof it.menu === 'function' ? it.menu() : it.menu);
+      if (it.split && e.target.closest?.('.caret')) { const m = typeof it.split === 'function' ? it.split() : it.split; if (m?.then) m.then((x) => dropdown(b, x)); else dropdown(b, m); return; }
+      if (it.menu) { const m = typeof it.menu === 'function' ? it.menu() : it.menu; if (m?.then) m.then((x) => dropdown(b, x)); else dropdown(b, m); }
       else if (it.color) colorPicker(b, (c) => { it.colorValue = c; b.style.setProperty('--c', c); this.onCommand(it.cmd, c); }, it.colorOpts);
       else this.onCommand(it.cmd, b);
     });
@@ -711,3 +711,31 @@ export const u8ToB64 = (u8) => {
 };
 export const b64ToU8 = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 export const download = (bytes, name) => { const a = h('a', { href: URL.createObjectURL(new Blob([bytes])), download: name }); a.click(); };
+
+// ---------------------------------------------------------------- panel de tareas acoplado a la derecha
+// Lo usan el panel de Navegación y los complementos (como los paneles de tareas de Office).
+// Solo hay uno abierto a la vez; abrir otro reemplaza al anterior.
+let taskPane = null;
+export function openTaskPane({ id, title, body, width = 320, onClose }) {
+  closeTaskPane();
+  const ws = document.querySelector('.workspace');
+  const el = h('aside', { class: 'taskpane', role: 'complementary', 'aria-label': t(title), 'data-pane': id });
+  const close = () => { if (taskPane?.el !== el) return; closeTaskPane(); };
+  el.append(h('div', { class: 'tp-head' }, h('b', {}, t(title)), h('button', { class: 'tp-close', title: t('Cerrar'), html: icon('close', 14), onclick: close })), h('div', { class: 'tp-body' }, body));
+  document.body.append(el);
+  document.body.classList.add('has-taskpane'); document.body.style.setProperty('--tp-w', `${width}px`);
+  const place = () => { const r = ws?.getBoundingClientRect(); if (!r) return; el.style.top = `${r.top}px`; el.style.height = `${r.height}px`; el.style.width = `${width}px`; };
+  const ro = new ResizeObserver(place); if (ws) ro.observe(ws); addEventListener('resize', place); place();
+  taskPane = { id, el, onClose, cleanup: () => { ro.disconnect(); removeEventListener('resize', place); } };
+  dispatchEvent(new Event('resize'));
+  return { el, close };
+}
+export function closeTaskPane() {
+  if (!taskPane) return;
+  const p = taskPane; taskPane = null;
+  p.cleanup(); p.el.remove();
+  document.body.classList.remove('has-taskpane');
+  p.onClose?.();
+  dispatchEvent(new Event('resize'));
+}
+export const currentTaskPane = () => taskPane?.id || null;
