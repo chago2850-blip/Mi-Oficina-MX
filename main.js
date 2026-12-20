@@ -57,10 +57,29 @@ const MIME = {
   '.gz': 'application/gzip', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream',
   '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.jpg': 'image/jpeg',
 };
+// Complementos instalados por el usuario: se sirven desde la carpeta de datos con una política de
+// seguridad propia y la API MiOficina agregada; la app los abre en un iframe aislado (sandbox).
+const addinsDir = () => path.join(app.getPath('userData'), 'complementos');
+const ADDIN_CSP = "default-src 'self' app:; script-src 'self' app: 'unsafe-inline'; style-src 'self' app: 'unsafe-inline'; img-src * data: blob:; font-src * data:; connect-src https: data: blob:; media-src * data: blob:; frame-src 'none'; object-src 'none'; base-uri 'none'";
+async function serveAddin(rel) {
+  const base = addinsDir();
+  const file = path.normalize(path.join(base, rel.replace(/^complementos\//, '')));
+  if (!file.startsWith(base + path.sep)) return new Response('Prohibido', { status: 403 });
+  try {
+    let data = await fs.readFile(file);
+    const ext = path.extname(file).toLowerCase();
+    if (ext === '.html' || ext === '.htm') {
+      const html = data.toString('utf8'); const tag = '<script src="app://suite/apps/shared/addin-api.js"></script>';
+      data = Buffer.from(/<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => `${m}\n${tag}`) : `${tag}\n${html}`, 'utf8');
+    }
+    return new Response(data, { headers: { 'content-type': MIME[ext] || 'application/octet-stream', 'content-security-policy': ADDIN_CSP } });
+  } catch { return new Response('No encontrado', { status: 404 }); }
+}
 function registerAppProtocol() {
   protocol.handle('app', async (req) => {
     const url = new URL(req.url);
     const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    if (rel.startsWith('complementos/')) return serveAddin(rel);
     const file = path.normalize(path.join(ROOT, rel));
     if (!file.startsWith(ROOT + path.sep)) return new Response('Prohibido', { status: 403 });
     try {
@@ -224,6 +243,7 @@ function openApp(id, filePath) {
     const existing = appWindows().find((w) => w.__app === id);
     if (existing) {
       if (existing.isMinimized()) existing.restore();
+      if (!existing.isVisible()) existing.show();
       existing.focus();
       win = existing;
     } else win = createOfficeWindow(id, null);
@@ -644,6 +664,106 @@ ipcMain.handle('of:confirm', async (e, { message, detail, buttons }) => {
     type: 'question', message, detail, buttons, defaultId: 0, cancelId: buttons.length - 1,
   });
   return response;
+});
+
+// ---------------------------------------------------------------- complementos instalados
+const ADDIN_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+async function readManifest(dir) { try { const m = JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8')); return m && typeof m === 'object' ? m : null; } catch { return null; } }
+const cleanManifest = (m, id) => ({
+  id, name: String(m.name || id).slice(0, 80), description: String(m.description || '').slice(0, 400), version: String(m.version || '1.0').slice(0, 20),
+  author: String(m.author || '').slice(0, 80), entry: String(m.entry || 'index.html').replace(/^[\\/]+/, ''), width: Number(m.width) || 320,
+  apps: (Array.isArray(m.apps) ? m.apps : String(m.apps || '').split(',')).map((x) => String(x).trim()).filter((x) => ['calcula', 'escribiente', 'impresiona'].includes(x)),
+});
+async function dirSize(d) { let n = 0; for (const e of await fs.readdir(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) n += await dirSize(p); else if (e.isFile()) n += (await fs.stat(p)).size; } return n; }
+ipcMain.handle('of:addins', async (e, { op, id, path: given } = {}) => {
+  const base = addinsDir(); await fs.mkdir(base, { recursive: true });
+  if (op === 'list') {
+    const out = [];
+    for (const d of await fs.readdir(base, { withFileTypes: true })) { if (!d.isDirectory() || !ADDIN_ID.test(d.name)) continue; const m = await readManifest(path.join(base, d.name)); if (m) out.push(cleanManifest(m, d.name)); }
+    return out.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  }
+  if (op === 'remove') {
+    if (!ADDIN_ID.test(String(id || ''))) return { error: 'Complemento no válido' };
+    await fs.rm(path.join(base, id), { recursive: true, force: true }); return true;
+  }
+  if (op === 'install') {
+    let file = TEST_DIR && given ? given : null;
+    if (!file) {
+      const r = await dialog.showOpenDialog(winOf(e), { title: i18n.t('Instalar complemento'), properties: ['openFile'], filters: [{ name: i18n.t('Complemento de Mi Oficina MX'), extensions: ['html', 'htm', 'json'] }] });
+      if (r.canceled || !r.filePaths[0]) return null; file = r.filePaths[0];
+    }
+    try {
+      const ext = path.extname(file).toLowerCase();
+      if (ext === '.json') {
+        const srcDir = path.dirname(file); const m = await readManifest(srcDir);
+        if (!m) return { error: i18n.t('El archivo manifest.json no es válido.') };
+        const nid = String(m.id || path.basename(srcDir)).toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+/, '').slice(0, 64);
+        if (!ADDIN_ID.test(nid)) return { error: i18n.t('El complemento necesita un id válido.') };
+        const man = cleanManifest(m, nid);
+        if (!fss.existsSync(path.join(srcDir, man.entry))) return { error: i18n.t('No se encontró la página del complemento ({0}).').replace('{0}', man.entry) };
+        if (await dirSize(srcDir) > 20 * 1024 * 1024) return { error: i18n.t('La carpeta del complemento pesa más de 20 MB.') };
+        const dst = path.join(base, nid); await fs.rm(dst, { recursive: true, force: true });
+        await fs.cp(srcDir, dst, { recursive: true, dereference: false, filter: (src) => !path.basename(src).startsWith('.') });
+        await fs.writeFile(path.join(dst, 'manifest.json'), JSON.stringify({ ...m, ...man }, null, 2));
+        return man;
+      }
+      if (ext === '.html' || ext === '.htm') {
+        const html = await fs.readFile(file, 'utf8');
+        if (html.length > 5 * 1024 * 1024) return { error: i18n.t('El archivo del complemento es demasiado grande.') };
+        const meta = (n) => (new RegExp(`<meta[^>]+name=["']${n}["'][^>]*content=["']([^"']*)["']`, 'i').exec(html) || new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]*name=["']${n}["']`, 'i').exec(html))?.[1];
+        const title = (/<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1] || path.basename(file, ext)).trim();
+        const nid = (meta('mioficina-id') || path.basename(file, ext)).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9._-]+/g, '-').replace(/^-+/, '').slice(0, 64) || 'complemento';
+        const man = cleanManifest({ name: title, description: meta('description') || '', version: meta('mioficina-version') || '1.0', author: meta('author') || '', apps: meta('mioficina-apps') || '', width: meta('mioficina-width') }, nid);
+        const dst = path.join(base, nid); await fs.rm(dst, { recursive: true, force: true }); await fs.mkdir(dst, { recursive: true });
+        await fs.writeFile(path.join(dst, 'index.html'), html); await fs.writeFile(path.join(dst, 'manifest.json'), JSON.stringify(man, null, 2));
+        return man;
+      }
+      return { error: i18n.t('Elige un archivo .html o un manifest.json.') };
+    } catch (err) { return { error: err.message }; }
+  }
+  return null;
+});
+
+// ---------------------------------------------------------------- Vista → Ventana (como Excel)
+// Lista, enfoca, oculta y muestra ventanas de la suite; las organiza en mosaico o cascada; pone dos
+// una junto a la otra y reenvía el desplazamiento entre ellas (desplazamiento sincrónico).
+const winInfo = (w, me) => ({ id: w.id, app: w.__app, appName: APPS[w.__app]?.name || w.__app, doc: w.__docName || i18n.t('Sin título'), visible: w.isVisible(), me: w === me, minimized: w.isMinimized() });
+function tileWindows(wins, mode, area) {
+  const n = wins.length; if (!n) return;
+  const { x, y, width: W, height: H } = area;
+  wins.forEach((w, i) => {
+    if (w.isMinimized()) w.restore(); if (w.isMaximized()) w.unmaximize(); if (w.isFullScreen()) w.setFullScreen(false);
+    let b;
+    if (mode === 'horizontal') { const hh = Math.floor(H / n); b = { x, y: y + i * hh, width: W, height: hh }; }
+    else if (mode === 'vertical') { const ww = Math.floor(W / n); b = { x: x + i * ww, y, width: ww, height: H }; }
+    else if (mode === 'cascade') { const off = 32 * i; b = { x: x + off, y: y + off, width: Math.max(860, W - 32 * (n - 1)), height: Math.max(560, H - 32 * (n - 1)) }; }
+    else { const cols = Math.ceil(Math.sqrt(n)); const rows = Math.ceil(n / cols); const ww = Math.floor(W / cols), hh = Math.floor(H / rows); b = { x: x + (i % cols) * ww, y: y + Math.floor(i / cols) * hh, width: ww, height: hh }; }
+    w.setMinimumSize(320, 240); w.setBounds(b); w.show();
+  });
+}
+ipcMain.handle('of:win', (e, { op, id, mode, onlyApp, on, data } = {}) => {
+  const me = winOf(e); if (!me) return null;
+  const all = appWindows().filter((w) => w.__app !== 'papelpdf' || op === 'list');
+  const byId = (x) => all.find((w) => w.id === x);
+  const area = screen.getDisplayMatching(me.getBounds()).workArea;
+  switch (op) {
+    case 'list': return all.map((w) => winInfo(w, me));
+    case 'focus': { const w = byId(id); if (!w) return false; if (w.isMinimized()) w.restore(); w.show(); w.focus(); return true; }
+    case 'hide': me.hide(); if (!appWindows().some((w) => w.isVisible())) showLauncher(); return true;
+    case 'show': { const w = byId(id); if (!w) return false; w.show(); w.focus(); return true; }
+    case 'arrange': { const ws = all.filter((w) => w.isVisible() && (!onlyApp || w.__app === me.__app)); const order = [me, ...ws.filter((w) => w !== me)].filter((w) => ws.includes(w)); tileWindows(order, mode || 'tile', area); me.focus(); return order.length; }
+    case 'sideBySide': {
+      const other = byId(id); if (!other || other === me) return false;
+      me.__partner = other.id; other.__partner = me.id; me.__sync = other.__sync = on !== false;
+      tileWindows([me, other], 'vertical', area); me.focus(); other.webContents.send('win-event', { type: 'side', partner: me.id, on: true }); return true;
+    }
+    case 'endSideBySide': { const other = byId(me.__partner); me.__partner = null; me.__sync = false; if (other) { other.__partner = null; other.__sync = false; other.webContents.send('win-event', { type: 'side', on: false }); } return true; }
+    case 'resetSideBySide': { const other = byId(me.__partner); if (!other) return false; tileWindows([me, other], 'vertical', area); me.focus(); return true; }
+    case 'sync': { const other = byId(me.__partner); me.__sync = !!on; if (other) { other.__sync = !!on; other.webContents.send('win-event', { type: 'sync', on: !!on }); } return true; }
+    case 'scroll': { if (!me.__sync) return false; const other = byId(me.__partner); if (other && !other.isDestroyed()) other.webContents.send('win-event', { type: 'scroll', data }); return true; }
+    case 'fullscreen': me.setFullScreen(on == null ? !me.isFullScreen() : !!on); return me.isFullScreen();
+    default: return null;
+  }
 });
 
 ipcMain.handle('of:state', (e, { dirty, name, path: p }) => {

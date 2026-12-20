@@ -425,8 +425,8 @@ export function renderSlicers() {
     const hidden = f.hidden.get(sl.col) || new Set();
     const sorted = [...values].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, 'es', { numeric: true })));
     const box = h('div', { class: 'slicer chartbox', 'data-slicer': sl.id, style: { width: '190px' } },
-      h('div', { class: 'sl-head' }, h('b', {}, sl.title), h('button', { class: 'sl-clear', title: t('Borrar filtro'), onclick: (e) => { e.stopPropagation(); setSlicer(sl, null); } }, '⨯'), h('button', { class: 'sl-del', title: t('Quitar segmentación'), onclick: (e) => { e.stopPropagation(); removeSlicer(sl.id); } }, '🗑')),
-      h('div', { class: 'sl-items' }, ...sorted.map((val) => h('button', { class: `sl-item${hidden.has(val) ? '' : ' on'}`, onclick: (e) => { e.stopPropagation(); setSlicer(sl, val, e.ctrlKey || e.metaKey); } }, val || t('(Vacías)')))));
+      h('div', { class: 'sl-head' }, h('b', { class: 'no-i18n' }, sl.title), h('button', { class: 'sl-clear', title: t('Borrar filtro'), onclick: (e) => { e.stopPropagation(); setSlicer(sl, null); } }, '⨯'), h('button', { class: 'sl-del', title: t('Quitar segmentación'), onclick: (e) => { e.stopPropagation(); removeSlicer(sl.id); } }, '🗑')),
+      h('div', { class: 'sl-items no-i18n' }, ...sorted.map((val) => h('button', { class: `sl-item${hidden.has(val) ? '' : ' on'}`, onclick: (e) => { e.stopPropagation(); setSlicer(sl, val, e.ctrlKey || e.metaKey); } }, val || t('(Vacías)')))));
     box.dataset.x = sl.x; box.dataset.y = sl.y;
     box.addEventListener('mousedown', (e) => {
       if (e.target.closest('button')) return;

@@ -189,6 +189,24 @@ const P = {
   doc: 'M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h6',
   sheet: 'M4 4h16v16H4z M4 9h16 M4 14h16 M9 4v16',
   slides: 'M3 5h18v12H3z M8 21h8 M12 17v4',
+  // Vista de Calcula Datos y complementos (0.24)
+  ruler: 'M2 8h20v8H2z M6 8v3 M10 8v4 M14 8v3 M18 8v4',
+  focusCell: 'M3 10h18v4H3z M10 3h4v18h-4z',
+  navPane: 'M3 4h18v16H3z M14 4v16 M16.5 8h2.5 M16.5 12h2.5 M16.5 16h2.5 M6 8h5 M6 12h5',
+  split: 'M3 4h18v16H3z M3 12h18 M7 8h6 M7 16h6',
+  arrange: 'M3 4h8v7H3z M13 4h8v7h-8z M3 13h8v7H3z M13 13h8v7h-8z',
+  winHide: 'M3 5h18v14H3z M3 9h18 M8 14h8',
+  winShow: 'M3 5h18v14H3z M3 9h18 M12 17v-5 M9.5 14.5L12 12l2.5 2.5',
+  sideBySide: 'M2 5h9v14H2z M13 5h9v14h-9z M2 9h9 M13 9h9',
+  syncScroll: 'M7 3v18 M17 3v18 M4 7l3-4 3 4 M14 17l3 4 3-4 M4 17l3 4 3-4 M14 7l3-4 3 4',
+  winReset: 'M2 5h9v14H2z M13 5h9v14h-9z M6.5 12h0 M17.5 12h0',
+  switchWin: 'M7 3h14v11H7z M3 8v13h14 M10 6.5h8',
+  fullScreen: 'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',
+  macro: 'M4 4h16v16H4z M8 9l3 3-3 3 M13 15h4',
+  record: 'M12 5a7 7 0 100 14 7 7 0 000-14z M12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z',
+  addins: 'M10 3h4v3a2 2 0 104 0V5h3v6h-2a2 2 0 100 4h2v6h-6v-2a2 2 0 10-4 0v2H5v-6h2a2 2 0 100-4H5V5h5z',
+  newWindow: 'M4 5h16v14H4z M4 9h16 M12 12v5 M9.5 14.5h5',
+  database: 'M5 6c0-1.7 3.1-3 7-3s7 1.3 7 3-3.1 3-7 3-7-1.3-7-3z M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6 M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3',
 };
 
 export function icon(name, size = 20) {

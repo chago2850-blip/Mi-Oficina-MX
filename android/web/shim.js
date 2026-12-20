@@ -107,6 +107,11 @@
     openAudience: nope(null), sendAudience: nope(true), closeAudience: nope(true),
     onAudience: () => {}, onAudienceClosed: () => {},
     renderSlides: nope(null), renderFrames: nope(null), renderReady: nope(true),
+    // En Android cada app ocupa toda la pantalla: solo hay una "ventana"
+    win: (op) => Promise.resolve(op === 'list' ? [{ id: 1, app: APP, appName: APP, doc: document.title, visible: true, me: true }] : op === 'fullscreen' ? true : null),
+    onWinEvent: () => {},
+    // Complementos: en Android solo están los incluidos (no se pueden instalar archivos de complemento)
+    addins: (op) => Promise.resolve(op === 'list' ? [] : { error: 'android' }),
     openExternal: (u) => A.openExternal(String(u)),
   };
   // al cerrar el documento ya no se necesita su copia de recuperación

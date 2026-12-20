@@ -49,4 +49,9 @@ contextBridge.exposeInMainWorld('oficina', {
   renderSlides: (p) => ipcRenderer.invoke('of:render-slides', p),
   renderFrames: (p) => ipcRenderer.invoke('of:render-frames', p),
   renderReady: (i) => ipcRenderer.invoke('of:render-ready', i),
+  // Vista → Ventana: organizar, ocultar, cambiar, ver en paralelo y desplazamiento sincrónico
+  win: (op, args) => ipcRenderer.invoke('of:win', { op, ...(args || {}) }),
+  onWinEvent: (fn) => ipcRenderer.on('win-event', (_e, m) => fn(m)),
+  // Complementos instalados por el usuario (carpeta de datos de la suite)
+  addins: (op, args) => ipcRenderer.invoke('of:addins', { op, ...(args || {}) }),
 });

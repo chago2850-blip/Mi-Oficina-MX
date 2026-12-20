@@ -31,6 +31,7 @@ import * as DZ from './diseno.js';
 import * as FXT from './efectos.js';
 import { FONT_LIST, SYSTEM_FONTS, onSystemFonts, addFontOptions } from '../../shared/fuentes.js';
 import { rtfToHtml } from './rtf.js';
+import * as CXE from './complementos.js';
 import { odtToHtml, htmlToOdt } from './odt.js';
 
 const CM = 37.7953; // px por cm
@@ -1186,6 +1187,7 @@ function exportHtml() {
 async function onCommand(cmd, arg) {
   if (!CC.allows(cmd)) return;
   switch (cmd) {
+    case 'addinsManage': return CXE.AD.managerDialog();
     case 'undo': return exec('undo');
     case 'redo': return exec('redo');
     case 'selectAll': editor.focus(); document.getSelection().selectAllChildren(editor); return;
@@ -1475,6 +1477,7 @@ const TABS = [
       { label: 'Campos', items: [{ cmd: 'fields', label: 'Campos', icon: 'fields', size: 'lg', menu: () => [...IN.FIELDS.map(([k, l]) => ({ label: l, run: () => { saveSelection(); IN.insertField(k); } })), '-', { label: 'Más campos…', run: () => { saveSelection(); IN.fieldDialog(); } }] }] },
       { label: 'Encabezado y pie', items: [{ cmd: 'headerFooter', label: 'Encabezado y pie', icon: 'header', size: 'lg' }, { cmd: 'headerFooter', label: 'Número de página', icon: 'pageNum', size: 'lg' }] },
       { label: 'Símbolos', items: [{ cmd: 'equation', label: 'Ecuación', icon: 'func', size: 'lg' }, { cmd: 'symbol', label: 'Símbolo', icon: 'symbol', size: 'lg' }, { cmd: 'hr', label: 'Línea horizontal', icon: 'hr', size: 'lg' }] },
+      { label: 'Complementos', items: [{ cmd: 'addinsManage', label: 'Obtener complementos', icon: 'addins', size: 'lg' }, { cmd: 'myAddins', label: 'Mis complementos', icon: 'addins', size: 'lg', menu: () => CXE.AD.addinsMenu() }] },
     ],
   },
   {
@@ -1687,4 +1690,5 @@ schedulePaginate();
 shell.start();
 
 // Para pruebas automáticas
-window.__escribiente = { TC, IM, GX, WD, SC, CC, VW, DZ, FXT, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };
+CXE.init({ editor, shell, saveSelection, restoreSelection, insertText: (txt) => { restoreSelection(); document.execCommand('insertText', false, txt); saveSelection(); shell.markDirty(); schedulePaginate(); } });
+window.__escribiente = { CXE, TC, IM, GX, WD, SC, CC, VW, DZ, FXT, RV, PG2, editor, state, paginate, setContent, onCommand, buildPrint, F, F3, F_X: FX, ES, TB, IN, HT, PG, saveSelection, insertCite: (s) => F3.insertCitation(s) };

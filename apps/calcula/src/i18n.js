@@ -3,6 +3,7 @@ import { esES } from 'hyperformula/i18n/languages';
 import { getLang, t } from '../../shared/i18n.js';
 import { ES_NAMES } from './fx3.js';
 import { ES_NAMES4, ES_AGG } from './fx4.js';
+import { ES_NAMES5, HELP5 } from './fx5.js';
 const AGG_EN_ES = Object.fromEntries(Object.entries(ES_AGG).map(([es, en]) => [en, es]));
 const ETA = (map) => (p) => (!/GROUPBY|AGRUPARPOR|PIVOTBY|PIVOTARPOR/i.test(p) ? p : p.replace(/([,(]\s*)([A-Za-zÁÉÍÓÚÑáéíóúñ][\w.]*)(?=\s*[,)])/g, (m, a, n) => (map[n.toUpperCase()] ? a + map[n.toUpperCase()] : m)));
 // Con la interfaz en inglés, las fórmulas se muestran con los nombres en inglés (como Excel en inglés);
@@ -14,7 +15,7 @@ const EXTRA = {
   DATEDIF: 'SIFECHA', SEQUENCE: 'SECUENCIA', LET: 'LET', IFS: 'SI.CONJUNTO', SWITCH: 'CAMBIAR', TEXTJOIN: 'UNIRCADENAS', CONCAT: 'CONCAT', IFERROR: 'SI.ERROR', IFNA: 'SI.ND',
   XMATCH: 'COINCIDIRX', SUMIFS: 'SUMAR.SI.CONJUNTO', AVERAGEIFS: 'PROMEDIO.SI.CONJUNTO', MAXIFS: 'MAX.SI.CONJUNTO', MINIFS: 'MIN.SI.CONJUNTO', TODAY: 'HOY', NOW: 'AHORA',
 };
-export const EN_TO_ES = { ...esES.functions, ...EXTRA, ...ES_NAMES, ...ES_NAMES4 };
+export const EN_TO_ES = { ...esES.functions, ...EXTRA, ...ES_NAMES, ...ES_NAMES4, ...ES_NAMES5 };
 export const ES_TO_EN = Object.fromEntries(Object.entries(EN_TO_ES).map(([en, es]) => [es.toUpperCase(), en]));
 export const ERR_ES = { ...esES.errors, CYCLE: '#¡CIRCULAR!' };
 const ERR_EN = { CYCLE: '#CYCLE!', DIV_BY_ZERO: '#DIV/0!', ERROR: '#ERROR!', NA: '#N/A', NAME: '#NAME?', NUM: '#NUM!', REF: '#REF!', SPILL: '#SPILL!', VALUE: '#VALUE!' };
@@ -142,6 +143,7 @@ export const FUNCTION_HELP = [
   ['Texto', 'TEXTBEFORE', 'Texto antes de un delimitador.', 'TEXTOANTES(texto; delimitador; [instancia])'],
   ['Texto', 'TEXTAFTER', 'Texto después de un delimitador.', 'TEXTODESPUES(texto; delimitador; [instancia])'],
   ['Búsqueda', 'IMAGE', 'Muestra una imagen de internet dentro de la celda.', 'IMAGEN(dirección)'],
+  ...HELP5,
 ].map(([cat, en, desc, syntax]) => ({
   en, esName: EN_TO_ES[en] || en, catEs: cat, descEs: desc, syntaxEs: syntax.replace(/;/g, ','),
   get es() { return getLang() === 'en' ? this.en : this.esName; },

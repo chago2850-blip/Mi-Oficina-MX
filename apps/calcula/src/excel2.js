@@ -590,6 +590,7 @@ export function refreshLayout() {
   const sc = layoutEl.scrollTop;
   layoutEl.replaceChildren();
   const info = buildPages(layoutEl, { preview: true });
+  C.afterLayout?.(layoutEl, info);
   if (!info.count) layoutEl.append(h('p', { class: 'x1-muted' }, t('La hoja está vacía.')));
   for (const pg of layoutEl.querySelectorAll('.ppage')) {
     pg.title = t('Doble clic para editar esta parte de la hoja');
